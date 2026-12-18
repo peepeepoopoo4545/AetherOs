@@ -128,6 +128,11 @@ export function buildSafeMountPoint(labelOrDevice: string): string {
 }
 
 export function isSystemMountProtected(mountPoint: string): boolean {
-  const normalized = normalizePosixPath(mountPoint);
+  if (typeof mountPoint !== 'string') return true;
+  const trimmed = mountPoint.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.includes('\0')) {
+    return true;
+  }
+  const normalized = normalizePosixPath(trimmed);
   return SYSTEM_UNMOUNT_BLOCKLIST.has(normalized);
 }

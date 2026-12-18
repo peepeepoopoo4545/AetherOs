@@ -1662,13 +1662,19 @@ app.get('/api/drives', requireAuth, async (_req, res) => {
         for (const node of nodes || []) {
           const model = node.model || parentModel || '';
           const devPath = node.path || (node.name ? `/dev/${node.name}` : '');
+          const rawMount =
+            typeof node.mountpoint === 'string' && node.mountpoint.trim()
+              ? node.mountpoint.trim()
+              : Array.isArray(node.mountpoints)
+                ? node.mountpoints.find((m) => typeof m === 'string' && m.trim())?.trim() || null
+                : null;
           list.push({
             name: node.name || '',
             path: devPath,
             sizeBytes: Number(node.size) || 0,
             type: node.type || 'disk',
             fstype: node.fstype || '',
-            mountpoint: node.mountpoint || null,
+            mountpoint: rawMount,
             model: model.trim(),
             label: node.label || '',
           });

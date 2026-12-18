@@ -88,6 +88,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
     appsBaseDir: '/opt/server-os/apps',
   });
   const [loading, setLoading] = useState(false);
+  const [drivesLoading, setDrivesLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -110,11 +111,18 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDrives = useCallback(async () => {
+    setDrivesLoading(true);
     try {
       const data = await fetchDrives();
-      setDrives(data);
+      setDrives({
+        mounted: Array.isArray(data?.mounted) ? data.mounted : [],
+        blockDevices: Array.isArray(data?.blockDevices) ? data.blockDevices : [],
+        appsBaseDir: data?.appsBaseDir || '/opt/server-os/apps',
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load storage drives.');
+    } finally {
+      setDrivesLoading(false);
     }
   }, []);
 
@@ -123,8 +131,12 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
     setErrorMsg(null);
     try {
       const data = await fetchFiles(targetPath);
-      setListing(data);
-      setCurrentPath(data.currentPath);
+      setListing({
+        currentPath: data?.currentPath || targetPath || '/',
+        parentPath: data?.parentPath ?? null,
+        entries: Array.isArray(data?.entries) ? data.entries : [],
+      });
+      setCurrentPath(data?.currentPath || targetPath || '/');
       setConfirmDeletePath(null);
       setRenamingPath(null);
     } catch (err) {
@@ -307,7 +319,10 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('drives')}
+                onClick={() => {
+                  setActiveTab('drives');
+                  void loadDrives();
+                }}
                 style={
                   activeTab === 'drives'
                     ? {
@@ -340,7 +355,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
         {/* Main Split Layout */}
         <div className="flex flex-1 overflow-hidden flex-col md:flex-row">
           {/* Left Sidebar: Mounted Pools & Quick Locations */}
-          <aside className="w-full shrink-0 border-b border-[var(--md-outline-variant)] bg-[#1A1B20] p-4 md:w-68 md:overflow-y-auto md:border-b-0 md:border-r">
+          <aside className="max-h-48 w-full shrink-0 overflow-y-auto border-b border-[var(--md-outline-variant)] bg-[#1A1B20] p-4 md:max-h-none md:w-68 md:border-b-0 md:border-r">
             <div className="flex items-center justify-between px-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--md-on-surface-variant)]">
                 Mounted Drives
@@ -873,8 +888,8 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
             ) : (
               /* Drive Management View (lsblk physical block devices) */
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-                <div className="flex items-center justify-between">
-                  <div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <h3 className="font-display text-base font-semibold text-[var(--md-on-surface)]">
                       Physical Block Devices (lsblk)
                     </h3>
@@ -885,7 +900,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                   <button
                     type="button"
                     onClick={loadDrives}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
                   >
                     <RefreshCw size={12} />
                     <span>Rescan Disks</span>
@@ -893,76 +908,109 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                 </div>
 
                 <div className="space-y-3">
-                  {drives.blockDevices.map((dev) => {
-                    const isDiskContainer = dev.type === 'disk' && !dev.fstype;
-                    const isProtected = dev.mountpoint ? isSystemMountProtected(dev.mountpoint) : false;
-                    const defaultLabel = dev.label || dev.name;
+                  {drivesLoading && drives.blockDevices.length === 0 ? (
+                    <div className="space-y-2.5">
+                      {[0, 1, 2].map((idx) => (
+                        <div
+                          key={idx}
+                          className="h-20 animate-pulse rounded-3xl bg-[#1E1F25]"
+                        />
+                      ))}
+                    </div>
+                  ) : drives.blockDevices.length === 0 ? (
+                    <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-8 text-center">
+                      <p className="text-sm font-medium text-[var(--md-on-surface)]">
+                        No physical block devices reported
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
+                        Click Rescan Disks to retry <span className="font-mono">lsblk</span>, or confirm the backend service has permission to inspect host storage devices.
+                      </p>
+                    </div>
+                  ) : (
+                    drives.blockDevices.map((dev) => {
+                      const isDiskContainer = dev.type === 'disk' && !dev.fstype;
+                      const isSwap =
+                        dev.fstype === 'swap' ||
+                        (typeof dev.mountpoint === 'string' &&
+                          dev.mountpoint.trim().toUpperCase() === '[SWAP]');
+                      const hasAbsoluteMount =
+                        typeof dev.mountpoint === 'string' && dev.mountpoint.trim().startsWith('/');
+                      const isProtected =
+                        isSwap || (dev.mountpoint ? isSystemMountProtected(dev.mountpoint) : false);
+                      const defaultLabel = dev.label || dev.name;
 
-                    return (
-                      <div
-                        key={dev.path}
-                        className="flex flex-col gap-3 rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-sm font-semibold text-[var(--md-on-surface)]">
-                              {dev.path}
-                            </span>
-                            <span className="rounded-full bg-[#282A30] px-2.5 py-0.5 font-mono text-[11px] text-[var(--md-on-surface-variant)]">
-                              {dev.type}
-                            </span>
-                            {dev.fstype && (
-                              <span
-                                style={{
-                                  backgroundColor: 'var(--md-secondary-container)',
-                                  color: 'var(--md-on-secondary-container)',
-                                }}
-                                className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
-                              >
-                                {dev.fstype}
+                      return (
+                        <div
+                          key={dev.path || dev.name}
+                          className="flex flex-col gap-3 rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-semibold text-[var(--md-on-surface)]">
+                                {dev.path}
                               </span>
-                            )}
-                            <span className="font-mono text-xs text-[var(--md-on-surface-variant)] tabular-nums">
-                              {formatBytes(dev.sizeBytes)}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[var(--md-on-surface-variant)]">
-                            {dev.model || 'Block Storage Device'}
-                            {dev.mountpoint ? (
-                              <>
-                                {' · Mounted at '}
-                                <span className="font-mono text-[var(--md-on-surface)]">
-                                  {dev.mountpoint}
+                              <span className="rounded-full bg-[#282A30] px-2.5 py-0.5 font-mono text-[11px] text-[var(--md-on-surface-variant)]">
+                                {dev.type}
+                              </span>
+                              {dev.fstype && (
+                                <span
+                                  style={{
+                                    backgroundColor: 'var(--md-secondary-container)',
+                                    color: 'var(--md-on-secondary-container)',
+                                  }}
+                                  className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
+                                >
+                                  {dev.fstype}
                                 </span>
-                              </>
-                            ) : (
-                              ' · Unmounted'
-                            )}
-                          </p>
-                        </div>
+                              )}
+                              <span className="font-mono text-xs text-[var(--md-on-surface-variant)] tabular-nums">
+                                {formatBytes(dev.sizeBytes)}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--md-on-surface-variant)]">
+                              {dev.model || 'Block Storage Device'}
+                              {isSwap ? (
+                                ' · Active Swap'
+                              ) : dev.mountpoint ? (
+                                <>
+                                  {' · Mounted at '}
+                                  <span className="font-mono text-[var(--md-on-surface)]">
+                                    {dev.mountpoint}
+                                  </span>
+                                </>
+                              ) : (
+                                ' · Unmounted'
+                              )}
+                            </p>
+                          </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          {isDiskContainer ? (
-                            <span className="rounded-full bg-[#282A30] px-3 py-1.5 text-[11px] text-[var(--md-on-surface-variant)]">
-                              Parent Disk
-                            </span>
-                          ) : dev.mountpoint ? (
-                            isProtected ? (
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isDiskContainer ? (
+                              <span className="rounded-full bg-[#282A30] px-3 py-1.5 text-[11px] text-[var(--md-on-surface-variant)]">
+                                Parent Disk
+                              </span>
+                            ) : isSwap ? (
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
                                 <Lock size={12} />
-                                <span>System Mount</span>
+                                <span>Swap Space</span>
                               </span>
+                            ) : dev.mountpoint ? (
+                              isProtected || !hasAbsoluteMount ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
+                                  <Lock size={12} />
+                                  <span>System Mount</span>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyDevice !== null}
+                                  onClick={() => handleUnmount(dev.mountpoint!)}
+                                  className="h-9 rounded-full bg-[#3A2326] px-4 text-xs font-semibold text-[#FFDAD6] hover:bg-[#4D2D31] disabled:opacity-50"
+                                >
+                                  {busyDevice === dev.mountpoint ? 'Unmounting...' : 'Unmount'}
+                                </button>
+                              )
                             ) : (
-                              <button
-                                type="button"
-                                disabled={busyDevice !== null}
-                                onClick={() => handleUnmount(dev.mountpoint!)}
-                                className="h-9 rounded-full bg-[#3A2326] px-4 text-xs font-semibold text-[#FFDAD6] hover:bg-[#4D2D31] disabled:opacity-50"
-                              >
-                                {busyDevice === dev.mountpoint ? 'Unmounting...' : 'Unmount'}
-                              </button>
-                            )
-                          ) : (
                             <div className="flex items-center gap-2">
                               <input
                                 type="text"
@@ -994,7 +1042,8 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         </div>
                       </div>
                     );
-                  })}
+                  })
+                  )}
                 </div>
               </div>
             )}

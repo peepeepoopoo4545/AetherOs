@@ -49,6 +49,8 @@ test('buildSafeMountPoint & isSystemMountProtected behave safely', () => {
   assert.equal(buildSafeMountPoint('/dev/sdb1'), '/mnt/sdb1');
   assert.equal(isSystemMountProtected('/'), true);
   assert.equal(isSystemMountProtected('/boot/efi'), true);
+  assert.equal(isSystemMountProtected('[SWAP]'), true);
+  assert.equal(isSystemMountProtected(''), true);
   assert.equal(isSystemMountProtected('/mnt/usb-backup'), false);
 });
 

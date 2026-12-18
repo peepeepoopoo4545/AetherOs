@@ -315,6 +315,16 @@ let mockDrives: DrivesResponse = {
       label: 'ubuntu-root',
     },
     {
+      name: 'nvme0n1p3',
+      path: '/dev/nvme0n1p3',
+      sizeBytes: 8 * 1024 ** 3,
+      type: 'part',
+      fstype: 'swap',
+      mountpoint: '[SWAP]',
+      model: 'Samsung SSD 990 PRO 512GB',
+      label: 'swap',
+    },
+    {
       name: 'sda',
       path: '/dev/sda',
       sizeBytes: 16 * 1024 ** 4,
