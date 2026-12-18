@@ -13,9 +13,11 @@ import {
   DrivesResponse,
   FileEntry,
   FileListingResponse,
+  HubInspectResult,
   InstalledApp,
   MaterialAccentKey,
   NetworkFirewallData,
+  PortMapping,
   SetupCompletePayload,
   SetupCompleteResponse,
   SetupEnvironmentInfo,
@@ -26,7 +28,12 @@ import {
   SystemVersionInfo,
 } from '../types/serverOs';
 import { applyGpuPassthrough, sanitizeAppSlug } from '../utils/composeGpu';
-import { normalizeDockerHubItem, RawDockerHubItem } from '../utils/dockerHub';
+import {
+  applyPortsToCompose,
+  isHttpsLikelyPort,
+  normalizeDockerHubItem,
+  RawDockerHubItem,
+} from '../utils/dockerHub';
 import {
   buildSafeMountPoint,
   isCriticalSystemPath,
@@ -779,7 +786,11 @@ export async function installAppFromStore(params: {
   template: AppCatalogTemplate;
   composeYaml: string;
   gpuEnabled: boolean;
+  protocol?: 'http' | 'https';
 }): Promise<InstalledApp[]> {
+  const effectiveProtocol: 'http' | 'https' =
+    params.protocol === 'https' || params.template.defaultProtocol === 'https' ? 'https' : 'http';
+
   if (IS_MOCK_MODE) {
     await new Promise((r) => setTimeout(r, 450));
     const slug = sanitizeAppSlug(params.template.slug);
@@ -802,7 +813,11 @@ export async function installAppFromStore(params: {
       gpuEnabled: params.gpuEnabled,
       gpuMode: params.gpuEnabled ? 'both' : 'none',
       webPort: port,
-      webUrl: port ? `http://${mockStats.ipAddress}:${port}` : null,
+      webUrl: port ? `${effectiveProtocol}://${mockStats.ipAddress}:${port}` : null,
+      override:
+        effectiveProtocol === 'https'
+          ? { protocol: 'https', primaryPort: port, customUrl: '' }
+          : undefined,
       uptime: 'Up less than a minute',
       cpuPercent: 1.8,
       memoryMb: params.gpuEnabled ? 640 : 280,
@@ -816,7 +831,7 @@ export async function installAppFromStore(params: {
         params.gpuEnabled
           ? `${nowTs} [INFO] Injected NVIDIA GPU reservation + /dev/dri device passthrough`
           : `${nowTs} [INFO] Configured CPU-only runtime profile`,
-        `${nowTs} [INFO] Container ${slug} started${port ? ` on port ${port}` : ''}`,
+        `${nowTs} [INFO] Container ${slug} started${port ? ` on ${effectiveProtocol} port ${port}` : ''}`,
       ],
     };
 
@@ -853,6 +868,7 @@ export async function installAppFromStore(params: {
       composeYaml: params.composeYaml,
       gpuEnabled: params.gpuEnabled,
       webPort: params.template.webPort,
+      protocol: effectiveProtocol,
     }),
   });
   return fetchInstalledApps();
@@ -964,6 +980,101 @@ export async function saveAppResourceLimits(
   await apiFetch(`/api/apps/${encodeURIComponent(appId)}/resources`, {
     method: 'POST',
     body: JSON.stringify(limits),
+  });
+  return fetchInstalledApps();
+}
+
+export async function updateAppPorts(
+  appId: string,
+  ports: PortMapping[],
+): Promise<InstalledApp[]> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 320));
+    const target = mockApps.find((a) => a.id === appId);
+    if (!target) {
+      throw new Error('Container not found.');
+    }
+    if (target.status === 'running') {
+      throw new Error('Stop this container before editing its port mappings.');
+    }
+
+    const cleanPorts: PortMapping[] = [];
+    const seen = new Set<string>();
+    for (const entry of ports) {
+      const hostPort = Number(entry.hostPort);
+      const containerPort = Number(entry.containerPort);
+      const protocol = entry.protocol === 'udp' ? 'udp' : 'tcp';
+      if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) {
+        throw new Error(`Invalid host port: ${entry.hostPort}`);
+      }
+      if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) {
+        throw new Error(`Invalid container port: ${entry.containerPort}`);
+      }
+      const key = `${hostPort}/${protocol}`;
+      if (seen.has(key)) {
+        throw new Error(`Duplicate host port mapping: ${hostPort}/${protocol}`);
+      }
+      seen.add(key);
+
+      // Check conflict against other installed apps
+      for (const other of mockApps) {
+        if (other.id === appId) continue;
+        if (other.ports.some((op) => op.hostPort === hostPort && op.protocol === protocol)) {
+          throw new Error(`Host port ${hostPort}/${protocol} is already used by ${other.name}.`);
+        }
+      }
+      cleanPorts.push({ hostPort, containerPort, protocol });
+    }
+
+    const nowTs = new Date().toISOString();
+    mockApps = mockApps.map((app) => {
+      if (app.id !== appId) return app;
+      const updatedYaml = applyPortsToCompose(app.composeYaml, cleanPorts);
+      const prevPrimary = app.override?.primaryPort ?? app.ports[0]?.hostPort ?? app.webPort;
+      const matchedOld = app.ports.find((p) => p.hostPort === prevPrimary);
+      const matchedNew = matchedOld
+        ? cleanPorts.find(
+            (p) =>
+              p.containerPort === matchedOld.containerPort && p.protocol === matchedOld.protocol,
+          )
+        : null;
+      const nextPrimary =
+        matchedNew?.hostPort ??
+        cleanPorts.find((p) => p.protocol === 'tcp')?.hostPort ??
+        cleanPorts[0]?.hostPort ??
+        null;
+      const proto = app.override?.protocol || 'http';
+      const resolved = resolveEffectiveWebUrl({
+        host: mockStats.ipAddress,
+        protocol: proto,
+        primaryPort: nextPrimary,
+        customUrl: app.override?.customUrl || '',
+        fallbackPort: nextPrimary,
+      });
+      return {
+        ...app,
+        ports: cleanPorts,
+        composeYaml: updatedYaml,
+        webPort: resolved.webPort,
+        webUrl: resolved.webUrl,
+        override: app.override
+          ? { ...app.override, primaryPort: nextPrimary }
+          : nextPrimary
+            ? { protocol: proto, primaryPort: nextPrimary, customUrl: '' }
+            : undefined,
+        logs: [
+          ...app.logs,
+          `${nowTs} [INFO] Updated docker-compose.yml port mappings: ${cleanPorts.map((p) => `${p.hostPort}:${p.containerPort}/${p.protocol}`).join(', ') || 'none'}`,
+          `${nowTs} [INFO] Recreated stopped container (docker compose up --no-start --force-recreate)`,
+        ],
+      };
+    });
+    return structuredClone(mockApps);
+  }
+
+  await apiFetch(`/api/apps/${encodeURIComponent(appId)}/ports`, {
+    method: 'POST',
+    body: JSON.stringify({ ports }),
   });
   return fetchInstalledApps();
 }
@@ -1126,6 +1237,157 @@ export async function searchDockerHub(query: string): Promise<DockerHubResult[]>
     `/api/hub/search?q=${encodeURIComponent(effectiveQuery)}`,
   );
   return data.results;
+}
+
+const MOCK_IMAGE_METADATA: Array<{
+  match: RegExp;
+  ports: Array<{ port: number; protocol: 'tcp' | 'udp' }>;
+  volumes: string[];
+}> = [
+  {
+    match: /crafty/i,
+    ports: [
+      { port: 8443, protocol: 'tcp' },
+      { port: 25565, protocol: 'tcp' },
+      { port: 19132, protocol: 'udp' },
+    ],
+    volumes: [
+      '/crafty/app/config',
+      '/crafty/backups',
+      '/crafty/import',
+      '/crafty/logs',
+      '/crafty/servers',
+    ],
+  },
+  {
+    match: /jellyfin/i,
+    ports: [
+      { port: 8096, protocol: 'tcp' },
+      { port: 8920, protocol: 'tcp' },
+    ],
+    volumes: ['/config', '/cache', '/media'],
+  },
+  {
+    match: /uptime-kuma/i,
+    ports: [{ port: 3001, protocol: 'tcp' }],
+    volumes: ['/app/data'],
+  },
+  {
+    match: /portainer/i,
+    ports: [
+      { port: 9443, protocol: 'tcp' },
+      { port: 9000, protocol: 'tcp' },
+    ],
+    volumes: ['/data'],
+  },
+  {
+    match: /plex/i,
+    ports: [{ port: 32400, protocol: 'tcp' }],
+    volumes: ['/config', '/transcode', '/data'],
+  },
+  {
+    match: /ollama/i,
+    ports: [{ port: 11434, protocol: 'tcp' }],
+    volumes: ['/root/.ollama'],
+  },
+  {
+    match: /home-assistant/i,
+    ports: [{ port: 8123, protocol: 'tcp' }],
+    volumes: ['/config'],
+  },
+  {
+    match: /sonarr/i,
+    ports: [{ port: 8989, protocol: 'tcp' }],
+    volumes: ['/config'],
+  },
+  {
+    match: /radarr/i,
+    ports: [{ port: 7878, protocol: 'tcp' }],
+    volumes: ['/config'],
+  },
+  {
+    match: /overseerr/i,
+    ports: [{ port: 5055, protocol: 'tcp' }],
+    volumes: ['/config'],
+  },
+  {
+    match: /qbittorrent/i,
+    ports: [
+      { port: 8080, protocol: 'tcp' },
+      { port: 6881, protocol: 'tcp' },
+      { port: 6881, protocol: 'udp' },
+    ],
+    volumes: ['/config', '/downloads'],
+  },
+  {
+    match: /vaultwarden/i,
+    ports: [{ port: 80, protocol: 'tcp' }],
+    volumes: ['/data'],
+  },
+  {
+    match: /n8n/i,
+    ports: [{ port: 5678, protocol: 'tcp' }],
+    volumes: ['/home/node/.n8n'],
+  },
+  {
+    match: /postgres/i,
+    ports: [{ port: 5432, protocol: 'tcp' }],
+    volumes: ['/var/lib/postgresql/data'],
+  },
+  {
+    match: /redis/i,
+    ports: [{ port: 6379, protocol: 'tcp' }],
+    volumes: ['/data'],
+  },
+  {
+    match: /filebrowser/i,
+    ports: [{ port: 80, protocol: 'tcp' }],
+    volumes: ['/srv', '/database'],
+  },
+  {
+    match: /minecraft-server/i,
+    ports: [{ port: 25565, protocol: 'tcp' }],
+    volumes: ['/data'],
+  },
+  {
+    match: /(^|\/)nginx(:|$)/i,
+    ports: [{ port: 80, protocol: 'tcp' }],
+    volumes: [],
+  },
+];
+
+export async function inspectDockerImage(image: string): Promise<HubInspectResult> {
+  const cleanImage = image.trim();
+  if (!cleanImage) {
+    return { image: '', exposedPorts: [], volumes: [], source: 'unavailable' };
+  }
+
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 260));
+    const entry = MOCK_IMAGE_METADATA.find((m) => m.match.test(cleanImage));
+    if (entry) {
+      return {
+        image: cleanImage,
+        exposedPorts: entry.ports.map((p) => ({
+          port: p.port,
+          protocol: p.protocol,
+          isHttpsLikely: isHttpsLikelyPort(p.port),
+        })),
+        volumes: entry.volumes,
+        source: 'mock-registry',
+      };
+    }
+    return {
+      image: cleanImage,
+      exposedPorts: [],
+      volumes: [],
+      source: 'unavailable',
+    };
+  }
+
+  return apiFetch<HubInspectResult>(
+    `/api/hub/inspect?image=${encodeURIComponent(cleanImage)}`,
+  );
 }
 
 // --- Drives & File Explorer ---

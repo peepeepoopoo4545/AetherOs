@@ -154,6 +154,7 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
     ports: [
       { hostPort: 3001, containerPort: 3000, protocol: 'tcp' },
       { hostPort: 53, containerPort: 53, protocol: 'udp' },
+      { hostPort: 53, containerPort: 53, protocol: 'tcp' },
     ],
     env: [{ key: 'TZ', value: 'UTC' }],
     composeYaml: `services:
@@ -205,6 +206,104 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
     volumes:
       - /opt/server-os/data/qbittorrent/config:/config
       - /mnt/pool/downloads:/downloads
+    restart: unless-stopped
+`,
+  },
+  {
+    id: 'crafty-controller',
+    slug: 'crafty-controller',
+    name: 'Crafty Controller 4',
+    tagline: 'Minecraft Server Management Panel',
+    description:
+      'Web-based control panel for Java and Bedrock Minecraft servers with automated backups, scheduling, and live console access.',
+    category: 'Utilities',
+    image: 'registry.gitlab.com/crafty-controller/crafty-4:latest',
+    webPort: 8443,
+    defaultProtocol: 'https',
+    defaultGpuEnabled: false,
+    gpuBenefit: 'CPU and RAM focused game server panel; GPU passthrough not required',
+    ports: [
+      { hostPort: 8443, containerPort: 8443, protocol: 'tcp' },
+      { hostPort: 25565, containerPort: 25565, protocol: 'tcp' },
+      { hostPort: 19132, containerPort: 19132, protocol: 'udp' },
+    ],
+    env: [{ key: 'TZ', value: 'UTC' }],
+    composeYaml: `services:
+  crafty-controller:
+    image: registry.gitlab.com/crafty-controller/crafty-4:latest
+    container_name: crafty-controller
+    ports:
+      - "8443:8443"
+      - "25565:25565"
+      - "19132:19132/udp"
+    environment:
+      - TZ=UTC
+    volumes:
+      - /opt/server-os/apps/crafty-controller/backups:/crafty/backups
+      - /opt/server-os/apps/crafty-controller/logs:/crafty/logs
+      - /opt/server-os/apps/crafty-controller/servers:/crafty/servers
+      - /opt/server-os/apps/crafty-controller/config:/crafty/app/config
+      - /opt/server-os/apps/crafty-controller/import:/crafty/import
+    restart: unless-stopped
+`,
+  },
+  {
+    id: 'uptime-kuma',
+    slug: 'uptime-kuma',
+    name: 'Uptime Kuma',
+    tagline: 'Self-Hosted Service Monitoring',
+    description:
+      'Lightweight uptime monitor with status pages, response time charts, and multi-channel alerting for homelab services.',
+    category: 'Network',
+    image: 'louislam/uptime-kuma:latest',
+    webPort: 3002,
+    defaultGpuEnabled: false,
+    gpuBenefit: 'Minimal resource footprint; GPU passthrough not required',
+    ports: [{ hostPort: 3002, containerPort: 3001, protocol: 'tcp' }],
+    env: [{ key: 'TZ', value: 'UTC' }],
+    composeYaml: `services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:latest
+    container_name: uptime-kuma
+    ports:
+      - "3002:3001"
+    environment:
+      - TZ=UTC
+    volumes:
+      - /opt/server-os/apps/uptime-kuma/data:/app/data
+    restart: unless-stopped
+`,
+  },
+  {
+    id: 'portainer',
+    slug: 'portainer',
+    name: 'Portainer CE',
+    tagline: 'Docker Container Management UI',
+    description:
+      'Visual management console for Docker containers, images, networks, and stacks served over HTTPS on port 9443.',
+    category: 'Utilities',
+    image: 'portainer/portainer-ce:latest',
+    webPort: 9443,
+    defaultProtocol: 'https',
+    defaultGpuEnabled: false,
+    gpuBenefit: 'Lightweight management UI; GPU passthrough not required',
+    ports: [
+      { hostPort: 9443, containerPort: 9443, protocol: 'tcp' },
+      { hostPort: 9000, containerPort: 9000, protocol: 'tcp' },
+    ],
+    env: [{ key: 'TZ', value: 'UTC' }],
+    composeYaml: `services:
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: portainer
+    ports:
+      - "9443:9443"
+      - "9000:9000"
+    environment:
+      - TZ=UTC
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/server-os/apps/portainer/data:/data
     restart: unless-stopped
 `,
   },
@@ -264,6 +363,7 @@ function buildInitialApp(
   overrides: Partial<InstalledApp>,
 ): InstalledApp {
   const gpuEnabled = overrides.gpuEnabled ?? template.defaultGpuEnabled;
+  const protocol = template.defaultProtocol === 'https' ? 'https' : 'http';
   const composeYaml = applyGpuPassthrough(template.composeYaml, gpuEnabled, {
     hasNvidia: true,
     hasDri: true,
@@ -280,7 +380,11 @@ function buildInitialApp(
     gpuEnabled,
     gpuMode: gpuEnabled ? 'both' : 'none',
     webPort: template.webPort,
-    webUrl: `http://192.168.1.42:${template.webPort}`,
+    webUrl: `${protocol}://192.168.1.42:${template.webPort}`,
+    override:
+      protocol === 'https'
+        ? { protocol: 'https', primaryPort: template.webPort, customUrl: '' }
+        : overrides.override,
     uptime: overrides.uptime ?? 'Up 14 days',
     cpuPercent: overrides.cpuPercent ?? 2.4,
     memoryMb: overrides.memoryMb ?? 512,

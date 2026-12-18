@@ -40,6 +40,7 @@ interface AppStoreModalProps {
     template: AppCatalogTemplate;
     composeYaml: string;
     gpuEnabled: boolean;
+    protocol?: 'http' | 'https';
   }) => Promise<void>;
 }
 
@@ -78,6 +79,7 @@ function buildTemplateFromHub(result: DockerHubResult): AppCatalogTemplate {
     category: defaults.category,
     image: result.name,
     webPort: primaryPort,
+    defaultProtocol: defaults.defaultProtocol,
     defaultGpuEnabled: defaults.defaultGpuEnabled,
     gpuBenefit: defaults.defaultGpuEnabled
       ? 'Forwards NVIDIA CUDA & /dev/dri hardware devices into this container.'
@@ -240,7 +242,12 @@ export function AppStoreModal({
     try {
       const gpuEnabled = getGpuEnabledFor(template);
       const composeYaml = getEffectiveCompose(template);
-      await onInstall({ template, composeYaml, gpuEnabled });
+      await onInstall({
+        template,
+        composeYaml,
+        gpuEnabled,
+        protocol: template.defaultProtocol,
+      });
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Installation failed.');
@@ -933,6 +940,7 @@ export function AppStoreModal({
           result={configureHubItem.result}
           initialGpuEnabled={configureHubItem.gpuEnabled}
           hostGpu={hostGpu}
+          installedApps={installedApps}
           onClose={() => setConfigureHubItem(null)}
           onDeploy={async (params) => {
             await onInstall(params);

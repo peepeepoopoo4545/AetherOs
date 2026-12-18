@@ -171,6 +171,62 @@ export function applyGpuPassthrough(
   });
 }
 
+export function applyPortsToCompose(yamlContent, ports, targetServiceName) {
+  const parsed = yaml.load(yamlContent);
+  if (!parsed || typeof parsed !== 'object' || !parsed.services || typeof parsed.services !== 'object') {
+    throw new Error('Docker Compose YAML must define a valid "services" mapping.');
+  }
+
+  const keys = Object.keys(parsed.services);
+  if (keys.length === 0) {
+    throw new Error('Docker Compose YAML contains no services.');
+  }
+  const targetKey = targetServiceName && parsed.services[targetServiceName] ? targetServiceName : keys[0];
+  const service = parsed.services[targetKey];
+  if (!service || typeof service !== 'object') {
+    throw new Error('Target service definition is invalid.');
+  }
+
+  if (!Array.isArray(ports)) {
+    throw new Error('Ports must be an array of port mappings.');
+  }
+
+  const normalized = [];
+  const seen = new Set();
+  for (const entry of ports) {
+    const hostPort = Number(entry?.hostPort);
+    const containerPort = Number(entry?.containerPort);
+    const protocol = entry?.protocol === 'udp' ? 'udp' : 'tcp';
+    if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) {
+      throw new Error(`Invalid host port: ${entry?.hostPort}`);
+    }
+    if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) {
+      throw new Error(`Invalid container port: ${entry?.containerPort}`);
+    }
+    const key = `${hostPort}/${protocol}`;
+    if (seen.has(key)) {
+      throw new Error(`Duplicate host port mapping: ${hostPort}/${protocol}`);
+    }
+    seen.add(key);
+    normalized.push(
+      protocol === 'udp' ? `${hostPort}:${containerPort}/udp` : `${hostPort}:${containerPort}`,
+    );
+  }
+
+  if (normalized.length > 0) {
+    service.ports = normalized;
+  } else {
+    delete service.ports;
+  }
+
+  return yaml.dump(parsed, {
+    indent: 2,
+    lineWidth: 100,
+    noRefs: true,
+    sortKeys: false,
+  });
+}
+
 export function demuxDockerLogs(buffer) {
   if (!Buffer.isBuffer(buffer)) {
     return String(buffer || '').split('\n').filter(Boolean);

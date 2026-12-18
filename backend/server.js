@@ -13,6 +13,7 @@ import si from 'systeminformation';
 import { WebSocketServer } from 'ws';
 import {
   applyGpuPassthrough,
+  applyPortsToCompose,
   demuxDockerLogs,
   detectGpuInCompose,
   resolveSafeAppDir,
@@ -28,7 +29,13 @@ import {
   validateBlockDevicePath,
   validateSingleFileName,
 } from './pathGuard.js';
-import { normalizeDockerHubResult } from './hubHelper.js';
+import {
+  isSafeHttpsUrl,
+  normalizeDockerHubResult,
+  parseExposedPortsMap,
+  parseImageReference,
+  parseVolumesMap,
+} from './hubHelper.js';
 import {
   applyResourceLimitsToCompose,
   extractCloudflareTunnelToken,
@@ -940,7 +947,7 @@ app.get('/api/apps', requireAuth, async (req, res) => {
 
 app.post('/api/apps/install', requireAuth, async (req, res) => {
   try {
-    const { appId, name, composeYaml, gpuEnabled } = req.body || {};
+    const { appId, name, composeYaml, gpuEnabled, protocol, webPort } = req.body || {};
     if (typeof composeYaml !== 'string' || !composeYaml.trim()) {
       return res.status(400).json({ error: 'composeYaml is required.' });
     }
@@ -964,6 +971,22 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
       ['compose', '-f', composePath, 'up', '-d'],
       { cwd: appDir, timeout: 180000 },
     );
+
+    if (protocol === 'https' || protocol === 'http') {
+      const safePort =
+        webPort === null || webPort === undefined || webPort === '' ? null : Number(webPort);
+      const validPort =
+        safePort !== null && Number.isInteger(safePort) && safePort >= 1 && safePort <= 65535
+          ? safePort
+          : null;
+      const overrides = getAppOverrides();
+      overrides[slug] = {
+        ...(overrides[slug] || {}),
+        protocol,
+        ...(validPort !== null ? { primaryPort: validPort } : {}),
+      };
+      saveAppOverrides(overrides);
+    }
 
     const detected = detectGpuInCompose(finalYaml);
     return res.json({
@@ -1009,6 +1032,114 @@ app.post('/api/apps/:id/override', requireAuth, async (req, res) => {
     return res.json({ ok: true, slug, override: overrides[slug] });
   } catch (err) {
     return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/apps/:id/ports', requireAuth, async (req, res) => {
+  try {
+    const id = validateContainerId(req.params.id);
+    const rawPorts = req.body?.ports;
+    if (!Array.isArray(rawPorts)) {
+      return res.status(400).json({ error: 'ports must be an array of port mappings.' });
+    }
+
+    const container = docker.getContainer(id);
+    const inspect = await container.inspect();
+    if (inspect.State?.Running) {
+      return res.status(409).json({
+        error: 'Stop this container before editing its port mappings.',
+      });
+    }
+
+    const rawName = (inspect.Name || id).replace(/^\//, '');
+    const slug = inspect.Config?.Labels?.['com.docker.compose.project'] || rawName;
+    const serviceName = inspect.Config?.Labels?.['com.docker.compose.service'];
+    const composeDir = extractComposeDir(inspect);
+    const composePath = findComposeFile(composeDir);
+
+    if (!composeDir || !composePath) {
+      return res.status(400).json({
+        error: 'Container is not managed by an on-disk docker-compose.yml stack.',
+      });
+    }
+
+    const normalizedPorts = [];
+    for (const entry of rawPorts) {
+      const hostPort = Number(entry?.hostPort);
+      const containerPort = Number(entry?.containerPort);
+      const protocol = entry?.protocol === 'udp' ? 'udp' : 'tcp';
+      if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) {
+        return res.status(400).json({ error: `Invalid host port: ${entry?.hostPort}` });
+      }
+      if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) {
+        return res.status(400).json({ error: `Invalid container port: ${entry?.containerPort}` });
+      }
+      normalizedPorts.push({ hostPort, containerPort, protocol });
+    }
+
+    const oldPortBindings = inspect.HostConfig?.PortBindings || {};
+    const oldPortsList = [];
+    for (const [key, bindings] of Object.entries(oldPortBindings)) {
+      if (!Array.isArray(bindings)) continue;
+      const [cPort, proto] = key.split('/');
+      for (const b of bindings) {
+        if (b?.HostPort) {
+          oldPortsList.push({
+            hostPort: Number(b.HostPort),
+            containerPort: Number(cPort),
+            protocol: proto === 'udp' ? 'udp' : 'tcp',
+          });
+        }
+      }
+    }
+
+    const existingYaml = fs.readFileSync(composePath, 'utf8');
+    const updatedYaml = applyPortsToCompose(existingYaml, normalizedPorts, serviceName);
+    fs.writeFileSync(composePath, updatedYaml, 'utf8');
+
+    await execFileAsync(
+      'docker',
+      ['compose', '-f', composePath, 'up', '--no-start', '--force-recreate'],
+      { cwd: composeDir, timeout: 120000 },
+    );
+
+    const overrides = getAppOverrides();
+    const currentOverride = overrides[slug] || {};
+    const previousPrimary = currentOverride.primaryPort ?? oldPortsList[0]?.hostPort ?? null;
+    const nextFirstTcp =
+      normalizedPorts.find((p) => p.protocol === 'tcp')?.hostPort ??
+      normalizedPorts[0]?.hostPort ??
+      null;
+
+    let nextWebPort = nextFirstTcp;
+    if (previousPrimary !== null) {
+      const matchedOld = oldPortsList.find((p) => p.hostPort === previousPrimary);
+      const matchedNew = matchedOld
+        ? normalizedPorts.find(
+            (p) =>
+              p.containerPort === matchedOld.containerPort && p.protocol === matchedOld.protocol,
+          )
+        : null;
+      if (matchedNew) {
+        nextWebPort = matchedNew.hostPort;
+      }
+    }
+
+    overrides[slug] = {
+      ...currentOverride,
+      primaryPort: nextWebPort,
+    };
+    saveAppOverrides(overrides);
+
+    return res.json({
+      ok: true,
+      slug,
+      ports: normalizedPorts,
+      composeYaml: updatedYaml,
+      webPort: nextWebPort,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to update port mappings: ${err.message}` });
   }
 });
 
@@ -1312,6 +1443,194 @@ app.get('/api/hub/search', requireAuth, async (req, res) => {
     return res.json({ query, results });
   } catch (err) {
     return res.status(500).json({ error: `Docker Hub search failed: ${err.message}` });
+  }
+});
+
+// --- Protected Image Metadata Inspection (ExposedPorts & Volumes) ---
+const REGISTRY_ACCEPT = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ');
+
+function parseWwwAuthenticate(headerValue) {
+  if (typeof headerValue !== 'string' || !/^bearer\s+/i.test(headerValue)) return null;
+  const params = {};
+  const re = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+  let match;
+  while ((match = re.exec(headerValue)) !== null) {
+    params[match[1].toLowerCase()] = match[2];
+  }
+  return params.realm ? params : null;
+}
+
+async function fetchWithValidatedRedirects(url, options = {}, maxRedirects = 4) {
+  let currentUrl = url;
+  for (let i = 0; i <= maxRedirects; i += 1) {
+    if (!isSafeHttpsUrl(currentUrl)) {
+      throw new Error('Blocked unsafe registry redirect target.');
+    }
+    const res = await fetch(currentUrl, {
+      ...options,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(7000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return res;
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Too many redirects while contacting container registry.');
+}
+
+async function fetchRegistryBearerToken(challenge, ref) {
+  if (!challenge?.realm || !isSafeHttpsUrl(challenge.realm)) {
+    return null;
+  }
+  const tokenUrl = new URL(challenge.realm);
+  if (challenge.service) tokenUrl.searchParams.set('service', challenge.service);
+  tokenUrl.searchParams.set('scope', challenge.scope || `repository:${ref.repository}:pull`);
+  const res = await fetchWithValidatedRedirects(tokenUrl.toString(), {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data.token || data.access_token || null;
+}
+
+async function inspectImageViaRegistryV2(ref) {
+  const manifestUrl = `https://${ref.registry}/v2/${ref.repository}/manifests/${encodeURIComponent(ref.tag)}`;
+  let token = null;
+  let manifestRes = await fetchWithValidatedRedirects(manifestUrl, {
+    headers: { Accept: REGISTRY_ACCEPT },
+  });
+
+  if (manifestRes.status === 401) {
+    const challenge = parseWwwAuthenticate(manifestRes.headers.get('www-authenticate'));
+    token = await fetchRegistryBearerToken(challenge, ref);
+    if (!token) {
+      throw new Error('Registry authentication failed.');
+    }
+    manifestRes = await fetchWithValidatedRedirects(manifestUrl, {
+      headers: {
+        Accept: REGISTRY_ACCEPT,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  }
+
+  if (!manifestRes.ok) {
+    throw new Error(`Registry returned ${manifestRes.status} for ${ref.fullImage}`);
+  }
+
+  let manifest = await manifestRes.json();
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
+  if (Array.isArray(manifest?.manifests) && manifest.manifests.length > 0) {
+    const preferred =
+      manifest.manifests.find(
+        (m) => m?.platform?.os === 'linux' && m?.platform?.architecture === 'amd64',
+      ) ||
+      manifest.manifests.find((m) => m?.platform?.os === 'linux') ||
+      manifest.manifests[0];
+    if (!preferred?.digest) {
+      throw new Error('Manifest list missing target digest.');
+    }
+    const targetManifestUrl = `https://${ref.registry}/v2/${ref.repository}/manifests/${encodeURIComponent(preferred.digest)}`;
+    const childRes = await fetchWithValidatedRedirects(targetManifestUrl, {
+      headers: { Accept: REGISTRY_ACCEPT, ...authHeaders },
+    });
+    if (!childRes.ok) {
+      throw new Error(`Unable to fetch platform manifest (${childRes.status}).`);
+    }
+    manifest = await childRes.json();
+  }
+
+  const configDigest = manifest?.config?.digest;
+  if (typeof configDigest !== 'string' || !/^sha256:[a-f0-9]{64}$/i.test(configDigest)) {
+    throw new Error('Manifest did not include a valid OCI config digest.');
+  }
+
+  const blobUrl = `https://${ref.registry}/v2/${ref.repository}/blobs/${encodeURIComponent(configDigest)}`;
+  const blobRes = await fetchWithValidatedRedirects(blobUrl, {
+    headers: { Accept: 'application/json', ...authHeaders },
+  });
+  if (!blobRes.ok) {
+    throw new Error(`Unable to fetch image config blob (${blobRes.status}).`);
+  }
+
+  const imageConfig = await blobRes.json();
+  const cfg = imageConfig?.config || imageConfig?.container_config || {};
+  return {
+    exposedPorts: parseExposedPortsMap(cfg.ExposedPorts),
+    volumes: parseVolumesMap(cfg.Volumes),
+    source: 'registry-v2',
+  };
+}
+
+app.get('/api/hub/inspect', requireAuth, async (req, res) => {
+  const rawImage = typeof req.query.image === 'string' ? req.query.image.trim() : '';
+  if (!rawImage) {
+    return res.status(400).json({ error: 'image query parameter is required.' });
+  }
+
+  let ref;
+  try {
+    ref = parseImageReference(rawImage);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  try {
+    const metadata = await inspectImageViaRegistryV2(ref);
+    return res.json({
+      image: ref.fullImage,
+      ...metadata,
+    });
+  } catch {
+    // Fallback 1: inspect locally cached image if present
+    try {
+      const { stdout } = await execFileAsync('docker', ['image', 'inspect', ref.fullImage], {
+        timeout: 6000,
+      });
+      const parsed = JSON.parse(stdout || '[]');
+      const cfg = parsed?.[0]?.Config || {};
+      return res.json({
+        image: ref.fullImage,
+        exposedPorts: parseExposedPortsMap(cfg.ExposedPorts),
+        volumes: parseVolumesMap(cfg.Volumes),
+        source: 'docker-local',
+      });
+    } catch {
+      // Fallback 2: check docker manifest inspect (no image pull)
+      try {
+        const { stdout } = await execFileAsync('docker', ['manifest', 'inspect', '-v', ref.fullImage], {
+          timeout: 8000,
+        });
+        const parsed = JSON.parse(stdout || '{}');
+        const entry = Array.isArray(parsed)
+          ? parsed.find((m) => m?.Descriptor?.platform?.architecture === 'amd64') || parsed[0]
+          : parsed;
+        const cfg = entry?.SchemaV2Manifest?.config || entry?.OCIManifest?.config || {};
+        return res.json({
+          image: ref.fullImage,
+          exposedPorts: parseExposedPortsMap(cfg.ExposedPorts),
+          volumes: parseVolumesMap(cfg.Volumes),
+          source: 'docker-manifest',
+        });
+      } catch {
+        return res.json({
+          image: ref.fullImage,
+          exposedPorts: [],
+          volumes: [],
+          source: 'unavailable',
+        });
+      }
+    }
   }
 });
 

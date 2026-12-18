@@ -1,16 +1,34 @@
-import { useMemo, useState } from 'react';
-import { Code2, Cpu, Download, FolderInput, Network, Plus, Terminal, Trash2, X, Zap } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Code2,
+  Cpu,
+  Download,
+  FolderInput,
+  Loader2,
+  Network,
+  Plus,
+  RefreshCw,
+  Terminal,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import { inspectDockerImage } from '../services/serverOsClient';
 import {
   AppCatalogTemplate,
   DockerHubResult,
   EnvVarItem,
   GpuMetrics,
+  InstalledApp,
   PortMapping,
 } from '../types/serverOs';
 import { applyGpuPassthrough, sanitizeAppSlug } from '../utils/composeGpu';
 import {
   buildStructuredComposeYaml,
+  buildVolumeHostSubpath,
   inferImageDefaults,
+  isHttpsLikelyPort,
+  pickAvailableHostPort,
   VolumeMapping,
 } from '../utils/dockerHub';
 import { AppIcon } from './AppIcon';
@@ -19,11 +37,13 @@ interface ConfigureInstallModalProps {
   result: DockerHubResult;
   initialGpuEnabled?: boolean;
   hostGpu: GpuMetrics;
+  installedApps: InstalledApp[];
   onClose: () => void;
   onDeploy: (params: {
     template: AppCatalogTemplate;
     composeYaml: string;
     gpuEnabled: boolean;
+    protocol?: 'http' | 'https';
   }) => Promise<void>;
 }
 
@@ -31,6 +51,7 @@ export function ConfigureInstallModal({
   result,
   initialGpuEnabled,
   hostGpu,
+  installedApps,
   onClose,
   onDeploy,
 }: ConfigureInstallModalProps) {
@@ -47,17 +68,124 @@ export function ConfigureInstallModal({
   const [envVars, setEnvVars] = useState<EnvVarItem[]>(defaults.env);
   const [command, setCommand] = useState('');
   const [networkMode, setNetworkMode] = useState<'bridge' | 'host'>('bridge');
+  const [protocol, setProtocol] = useState<'http' | 'https'>(defaults.defaultProtocol);
   const [gpuEnabled, setGpuEnabled] = useState(
     initialGpuEnabled ?? defaults.defaultGpuEnabled,
   );
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectNote, setInspectNote] = useState<string | null>(null);
   const [showYamlPreview, setShowYamlPreview] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const inspectSeqRef = useRef(0);
 
   const safeSlug = useMemo(
     () => sanitizeAppSlug(containerSlug || defaults.slug),
     [containerSlug, defaults.slug],
   );
+
+  const runInspect = useCallback(
+    async (targetImage: string) => {
+      const clean = targetImage.trim();
+      if (!clean) return;
+      const seq = ++inspectSeqRef.current;
+      setInspecting(true);
+      setInspectNote(null);
+
+      try {
+        const meta = await inspectDockerImage(clean);
+        if (seq !== inspectSeqRef.current) return;
+
+        const usedHostPorts = new Set<number>([8080]);
+        for (const app of installedApps) {
+          for (const p of app.ports) {
+            if (p.hostPort > 0) usedHostPorts.add(p.hostPort);
+          }
+        }
+
+        const remappedNotes: string[] = [];
+        const notes: string[] = [];
+
+        if (meta.exposedPorts.length > 0) {
+          const nextPorts: PortMapping[] = meta.exposedPorts.map((ep) => {
+            const chosen = pickAvailableHostPort(ep.port, usedHostPorts);
+            usedHostPorts.add(chosen);
+            if (chosen !== ep.port) {
+              remappedNotes.push(`Host ${ep.port} in use → mapped to ${chosen}`);
+            }
+            return {
+              hostPort: chosen,
+              containerPort: ep.port,
+              protocol: ep.protocol,
+            };
+          });
+          setPorts(nextPorts);
+
+          const primary = meta.exposedPorts[0];
+          if (primary.isHttpsLikely || isHttpsLikelyPort(primary.port)) {
+            setProtocol('https');
+            notes.push(`Detected HTTPS port ${primary.port} — protocol set to https://`);
+          } else {
+            setProtocol('http');
+          }
+        }
+
+        if (meta.volumes.length > 0) {
+          const detectedDefaults = inferImageDefaults(clean);
+          const activeSlug =
+            clean !== result.name && containerSlug === defaults.slug
+              ? detectedDefaults.slug
+              : sanitizeAppSlug(containerSlug || defaults.slug);
+          setVolumes((prev) => {
+            const nextVolumes: VolumeMapping[] = [];
+            const seen = new Set<string>();
+            for (const existing of prev) {
+              if (existing.hostPath === '/var/run/docker.sock') {
+                nextVolumes.push(existing);
+                seen.add(existing.containerPath);
+              }
+            }
+            for (const containerPath of meta.volumes) {
+              if (seen.has(containerPath)) continue;
+              seen.add(containerPath);
+              nextVolumes.push({
+                hostPath: `/opt/server-os/apps/${activeSlug}/${buildVolumeHostSubpath(containerPath)}`,
+                containerPath,
+              });
+            }
+            return nextVolumes;
+          });
+        }
+
+        if (remappedNotes.length > 0) {
+          notes.push(...remappedNotes);
+        }
+        if (meta.exposedPorts.length === 0 && meta.volumes.length === 0) {
+          notes.push('No exposed ports reported by image registry — using default mappings.');
+        } else if (notes.length === 0) {
+          notes.push(
+            `Detected ${meta.exposedPorts.length} port${meta.exposedPorts.length === 1 ? '' : 's'}${meta.volumes.length > 0 ? ` and ${meta.volumes.length} volume${meta.volumes.length === 1 ? '' : 's'}` : ''} from image metadata.`,
+          );
+        }
+        setInspectNote(notes.join(' · '));
+      } catch {
+        if (seq === inspectSeqRef.current) {
+          setInspectNote('Could not inspect image metadata — review port mappings before deploying.');
+        }
+      } finally {
+        if (seq === inspectSeqRef.current) {
+          setInspecting(false);
+        }
+      }
+    },
+    [containerSlug, defaults.slug, installedApps],
+  );
+
+  useEffect(() => {
+    void runInspect(result.name);
+    // Only auto-inspect once when opening for the selected image
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result.name]);
 
   const generatedComposeYaml = useMemo(() => {
     const baseYaml = buildStructuredComposeYaml({
@@ -140,6 +268,7 @@ export function ConfigureInstallModal({
         category: defaults.category,
         image: cleanImage,
         webPort: primaryPort,
+        defaultProtocol: protocol,
         defaultGpuEnabled: gpuEnabled,
         gpuBenefit: gpuEnabled
           ? 'Forwards NVIDIA CUDA & /dev/dri hardware devices into this container.'
@@ -153,6 +282,7 @@ export function ConfigureInstallModal({
         template,
         composeYaml: generatedComposeYaml,
         gpuEnabled,
+        protocol,
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Container deployment failed.');
@@ -216,15 +346,41 @@ export function ConfigureInstallModal({
               >
                 Docker Image
               </label>
-              <input
-                id="cfg-docker-image"
-                type="text"
-                value={image}
-                onChange={(e) => setImage(e.target.value)}
-                placeholder="e.g. linuxserver/plex"
-                required
-                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  id="cfg-docker-image"
+                  type="text"
+                  value={image}
+                  onChange={(e) => setImage(e.target.value)}
+                  placeholder="e.g. linuxserver/plex"
+                  required
+                  className="h-10 flex-1 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={inspecting || !image.trim()}
+                  onClick={() => void runInspect(image)}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] disabled:opacity-50"
+                >
+                  {inspecting ? (
+                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw size={13} aria-hidden="true" />
+                  )}
+                  <span>{inspecting ? 'Detecting...' : 'Detect Ports'}</span>
+                </button>
+              </div>
+              {inspecting && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[var(--md-primary)]" role="status">
+                  <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                  <span>Detecting image ports...</span>
+                </p>
+              )}
+              {!inspecting && inspectNote && (
+                <p className="mt-1.5 text-[11px] text-[var(--md-on-surface-variant)]" role="status">
+                  {inspectNote}
+                </p>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -259,7 +415,7 @@ export function ConfigureInstallModal({
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
               <label
                 htmlFor="cfg-command"
                 className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]"
@@ -271,7 +427,7 @@ export function ConfigureInstallModal({
                 type="text"
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
-                placeholder="e.g., tunnel --no-autoupdate run --token ..."
+                placeholder="e.g., tunnel run --token ..."
                 className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
@@ -291,6 +447,24 @@ export function ConfigureInstallModal({
               >
                 <option value="bridge">Bridge (Mapped Ports)</option>
                 <option value="host">Host Network</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-webui-protocol"
+                className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]"
+              >
+                Web UI Protocol
+              </label>
+              <select
+                id="cfg-webui-protocol"
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value === 'https' ? 'https' : 'http')}
+                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+              >
+                <option value="http">http://</option>
+                <option value="https">https://</option>
               </select>
             </div>
           </div>

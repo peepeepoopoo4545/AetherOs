@@ -35,6 +35,7 @@ import {
   toggleAppGpu,
   triggerSystemAction,
   updateAppContainer,
+  updateAppPorts,
 } from './services/serverOsClient';
 import { applyMaterialAccent, MATERIAL_ACCENTS } from './theme/materialYou';
 import {
@@ -43,6 +44,7 @@ import {
   AuthStatus,
   InstalledApp,
   MaterialAccentKey,
+  PortMapping,
   SetupCompleteResponse,
   StreamProgressEvent,
   SystemSettingsData,
@@ -247,6 +249,7 @@ export default function App() {
     template: AppCatalogTemplate;
     composeYaml: string;
     gpuEnabled: boolean;
+    protocol?: 'http' | 'https';
   }) => {
     const updated = await installAppFromStore(params);
     setApps(updated);
@@ -259,6 +262,11 @@ export default function App() {
 
   const handleSaveOverride = async (appId: string, override: AppOverride) => {
     const updated = await saveAppOverride(appId, override);
+    setApps(updated);
+  };
+
+  const handleSavePorts = async (appId: string, ports: PortMapping[]) => {
+    const updated = await updateAppPorts(appId, ports);
     setApps(updated);
   };
 
@@ -453,6 +461,7 @@ export default function App() {
         onFetchLogs={handleFetchLogs}
         onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
         onSaveOverride={handleSaveOverride}
+        onSavePorts={handleSavePorts}
         onSaveResources={handleSaveResources}
         onUpdateContainer={handleUpdateContainer}
         onBackupApp={handleBackupApp}

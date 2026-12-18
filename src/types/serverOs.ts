@@ -107,6 +107,7 @@ export interface AppCatalogTemplate {
   category: 'Media' | 'AI & ML' | 'Cloud' | 'Network' | 'Utilities';
   image: string;
   webPort: number;
+  defaultProtocol?: 'http' | 'https';
   defaultGpuEnabled: boolean;
   gpuBenefit: string;
   ports: PortMapping[];
@@ -120,6 +121,19 @@ export interface DockerHubResult {
   stars: number;
   pulls: number;
   isOfficial: boolean;
+}
+
+export interface ExposedPortInfo {
+  port: number;
+  protocol: 'tcp' | 'udp';
+  isHttpsLikely: boolean;
+}
+
+export interface HubInspectResult {
+  image: string;
+  exposedPorts: ExposedPortInfo[];
+  volumes: string[];
+  source?: string;
 }
 
 export interface MountedDrive {

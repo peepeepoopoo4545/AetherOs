@@ -7,6 +7,86 @@ export interface VolumeMapping {
   containerPath: string;
 }
 
+export const HTTPS_LIKELY_PORTS = new Set([443, 7443, 8443, 8920, 9443, 10443]);
+
+export function isHttpsLikelyPort(port: number): boolean {
+  return HTTPS_LIKELY_PORTS.has(Number(port));
+}
+
+export function pickAvailableHostPort(desiredPort: number, usedHostPorts: Set<number>): number {
+  let candidate = Math.max(1, Math.min(65535, Math.round(Number(desiredPort) || 8088)));
+  while (usedHostPorts.has(candidate) && candidate < 65535) {
+    candidate += 1;
+  }
+  return candidate;
+}
+
+export function buildVolumeHostSubpath(containerPath: string): string {
+  const clean = containerPath
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return clean || 'data';
+}
+
+export function applyPortsToCompose(
+  yamlContent: string,
+  ports: PortMapping[],
+  targetServiceName?: string,
+): string {
+  const parsed = yaml.load(yamlContent) as { services?: Record<string, Record<string, unknown>> } | null;
+  if (!parsed || typeof parsed !== 'object' || !parsed.services || typeof parsed.services !== 'object') {
+    throw new Error('Docker Compose YAML must define a valid "services" mapping.');
+  }
+
+  const keys = Object.keys(parsed.services);
+  if (keys.length === 0) {
+    throw new Error('Docker Compose YAML contains no services.');
+  }
+  const targetKey = targetServiceName && parsed.services[targetServiceName] ? targetServiceName : keys[0];
+  const service = parsed.services[targetKey];
+  if (!service || typeof service !== 'object') {
+    throw new Error('Target service definition is invalid.');
+  }
+
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of ports) {
+    const hostPort = Number(entry.hostPort);
+    const containerPort = Number(entry.containerPort);
+    const protocol = entry.protocol === 'udp' ? 'udp' : 'tcp';
+    if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) {
+      throw new Error(`Invalid host port: ${entry.hostPort}`);
+    }
+    if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) {
+      throw new Error(`Invalid container port: ${entry.containerPort}`);
+    }
+    const key = `${hostPort}/${protocol}`;
+    if (seen.has(key)) {
+      throw new Error(`Duplicate host port mapping: ${hostPort}/${protocol}`);
+    }
+    seen.add(key);
+    normalized.push(
+      protocol === 'udp' ? `${hostPort}:${containerPort}/udp` : `${hostPort}:${containerPort}`,
+    );
+  }
+
+  if (normalized.length > 0) {
+    service.ports = normalized;
+  } else {
+    delete service.ports;
+  }
+
+  return yaml.dump(parsed, {
+    indent: 2,
+    lineWidth: 100,
+    noRefs: true,
+    sortKeys: false,
+  });
+}
+
 export interface RawDockerHubItem {
   repo_name?: string;
   namespace?: string;
@@ -56,6 +136,7 @@ export interface InferredImageDefaults {
   volumes: VolumeMapping[];
   env: EnvVarItem[];
   defaultGpuEnabled: boolean;
+  defaultProtocol: 'http' | 'https';
 }
 
 export function inferImageDefaults(imageName: string, description = ''): InferredImageDefaults {
@@ -91,6 +172,7 @@ export function inferImageDefaults(imageName: string, description = ''): Inferre
     { hostPath: `/opt/server-os/apps/${slug}/data`, containerPath: '/data' },
   ];
   let env: EnvVarItem[] = [{ key: 'TZ', value: 'UTC' }];
+  let defaultProtocol: 'http' | 'https' = 'http';
 
   if (/ollama/.test(cleanImage)) {
     ports = [{ hostPort: 11434, containerPort: 11434, protocol: 'tcp' }];
@@ -119,8 +201,27 @@ export function inferImageDefaults(imageName: string, description = ''): Inferre
       { key: 'PGID', value: '1000' },
       { key: 'TZ', value: 'UTC' },
     ];
+  } else if (/crafty/.test(cleanImage)) {
+    ports = [
+      { hostPort: 8443, containerPort: 8443, protocol: 'tcp' },
+      { hostPort: 25565, containerPort: 25565, protocol: 'tcp' },
+      { hostPort: 19132, containerPort: 19132, protocol: 'udp' },
+    ];
+    defaultProtocol = 'https';
+    volumes = [
+      { hostPath: `/opt/server-os/apps/${slug}/backups`, containerPath: '/crafty/backups' },
+      { hostPath: `/opt/server-os/apps/${slug}/logs`, containerPath: '/crafty/logs' },
+      { hostPath: `/opt/server-os/apps/${slug}/servers`, containerPath: '/crafty/servers' },
+      { hostPath: `/opt/server-os/apps/${slug}/config`, containerPath: '/crafty/app/config' },
+      { hostPath: `/opt/server-os/apps/${slug}/import`, containerPath: '/crafty/import' },
+    ];
+    env = [{ key: 'TZ', value: 'UTC' }];
   } else if (/portainer/.test(cleanImage)) {
-    ports = [{ hostPort: 9000, containerPort: 9000, protocol: 'tcp' }];
+    ports = [
+      { hostPort: 9443, containerPort: 9443, protocol: 'tcp' },
+      { hostPort: 9000, containerPort: 9000, protocol: 'tcp' },
+    ];
+    defaultProtocol = 'https';
     volumes = [
       { hostPath: '/var/run/docker.sock', containerPath: '/var/run/docker.sock' },
       { hostPath: `/opt/server-os/apps/${slug}/data`, containerPath: '/data' },
@@ -135,7 +236,7 @@ export function inferImageDefaults(imageName: string, description = ''): Inferre
     volumes = [{ hostPath: `/opt/server-os/apps/${slug}/config`, containerPath: '/config' }];
     env = [{ key: 'TZ', value: 'UTC' }];
   } else if (/uptime-kuma/.test(cleanImage)) {
-    ports = [{ hostPort: 3001, containerPort: 3001, protocol: 'tcp' }];
+    ports = [{ hostPort: 3002, containerPort: 3001, protocol: 'tcp' }];
     volumes = [{ hostPath: `/opt/server-os/apps/${slug}/data`, containerPath: '/app/data' }];
     env = [{ key: 'TZ', value: 'UTC' }];
   } else if (/^postgres$/.test(shortName)) {
@@ -179,7 +280,7 @@ export function inferImageDefaults(imageName: string, description = ''): Inferre
     const portMap: Record<string, number> = {
       sonarr: 8989,
       radarr: 7878,
-      qbittorrent: 8080,
+      qbittorrent: 8081,
       prowlarr: 9696,
       overseerr: 5055,
     };
@@ -201,6 +302,7 @@ export function inferImageDefaults(imageName: string, description = ''): Inferre
     volumes,
     env,
     defaultGpuEnabled,
+    defaultProtocol,
   };
 }
 
