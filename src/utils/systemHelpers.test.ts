@@ -12,6 +12,7 @@ import {
   resolveEffectiveWebUrl,
   updateEnvFileContent,
   upsertAetherSmbShare,
+  validateAppsBaseDir,
   validateCustomLaunchUrl,
   validateHostname,
   validateSmbShareName,
@@ -180,4 +181,18 @@ test('extractCloudflareTunnelToken accepts raw tokens and full Cloudflare instal
   assert.throws(() => extractCloudflareTunnelToken('too-short'));
   assert.throws(() => extractCloudflareTunnelToken(`sudo cloudflared service install ${sampleToken}; rm -rf /`));
   assert.throws(() => extractCloudflareTunnelToken(`${sampleToken} && id`));
+});
+
+test('validateAppsBaseDir allows safe absolute paths and rejects traversal or OS directories', () => {
+  assert.equal(validateAppsBaseDir('/opt/server-os/apps/'), '/opt/server-os/apps');
+  assert.equal(validateAppsBaseDir('/mnt//pool/apps'), '/mnt/pool/apps');
+  assert.equal(validateAppsBaseDir('/media/nvme/docker-data'), '/media/nvme/docker-data');
+
+  assert.throws(() => validateAppsBaseDir(''));
+  assert.throws(() => validateAppsBaseDir('relative/path'));
+  assert.throws(() => validateAppsBaseDir('/mnt/pool/../etc'));
+  assert.throws(() => validateAppsBaseDir('/'));
+  assert.throws(() => validateAppsBaseDir('/etc'));
+  assert.throws(() => validateAppsBaseDir('/etc/aether'));
+  assert.throws(() => validateAppsBaseDir('/var'));
 });

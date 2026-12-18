@@ -172,6 +172,50 @@ export interface AuthStatus {
   authenticated: boolean;
 }
 
+export interface SetupMountedDrive {
+  fs: string;
+  type: string;
+  mount: string;
+  sizeBytes: number;
+  availableBytes: number;
+}
+
+export interface SetupEnvironmentInfo {
+  hostname: string;
+  appsBaseDir: string;
+  cpu: {
+    model: string;
+    cores: number;
+  };
+  memory: {
+    totalGb: number;
+  };
+  gpu: GpuMetrics;
+  mountedDrives: SetupMountedDrive[];
+}
+
+export interface SetupCompletePayload {
+  hostname: string;
+  password: string;
+  accentKey: MaterialAccentKey;
+  appsBaseDir: string;
+  defaultGpuForNewApps: boolean;
+  cloudflareToken?: string;
+}
+
+export interface SetupCompleteResponse {
+  ok: boolean;
+  token: string;
+  hostname: string;
+  appsBaseDir: string;
+  accentKey: MaterialAccentKey;
+  defaultGpuForNewApps: boolean;
+  tunnel: {
+    status: 'connected' | 'error' | 'skipped';
+    message?: string;
+  };
+}
+
 export interface SystemVersionInfo {
   configured: boolean;
   repo: string;

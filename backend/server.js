@@ -40,6 +40,7 @@ import {
   resolveEffectiveWebUrl,
   updateEnvFileContent,
   upsertAetherSmbShare,
+  validateAppsBaseDir,
   validateCustomLaunchUrl,
   validateGithubBranch,
   validateHostname,
@@ -57,7 +58,7 @@ const ENV_PATH = path.join(ROOT_DIR, '.env');
 dotenv.config({ path: ENV_PATH });
 
 const PORT = Number(process.env.PORT) || 8080;
-const APPS_BASE_DIR = path.resolve(process.env.APPS_BASE_DIR || '/opt/server-os/apps');
+let APPS_BASE_DIR = path.resolve(process.env.APPS_BASE_DIR || '/opt/server-os/apps');
 const DEFAULT_BACKUP_DIR = path.resolve(process.env.BACKUP_BASE_DIR || '/opt/server-os/backups');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const AUTH_HASH_FILE = path.resolve(ROOT_DIR, '.admin-hash');
@@ -475,6 +476,255 @@ app.post('/api/auth/login', (req, res) => {
   }
   const token = signSessionToken();
   return res.json({ token, expiresIn: 86400 });
+});
+
+async function startCloudflareTunnelContainer(token) {
+  // Remove existing container if present
+  try {
+    const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
+    await existing.remove({ force: true });
+  } catch {
+    // Container did not exist
+  }
+
+  // Ensure cloudflare/cloudflared:latest image exists locally
+  try {
+    await docker.getImage('cloudflare/cloudflared:latest').inspect();
+  } catch {
+    try {
+      await new Promise((resolve, reject) => {
+        docker.pull('cloudflare/cloudflared:latest', (err, stream) => {
+          if (err) return reject(err);
+          let streamError = null;
+          docker.modem.followProgress(
+            stream,
+            (pullErr) => {
+              if (pullErr) return reject(pullErr);
+              if (streamError) return reject(new Error(streamError));
+              return resolve();
+            },
+            (event) => {
+              if (event?.error || event?.errorDetail?.message) {
+                streamError = event.errorDetail?.message || event.error;
+              }
+            },
+          );
+        });
+      });
+    } catch {
+      await execFileAsync('docker', ['pull', 'cloudflare/cloudflared:latest'], {
+        timeout: 180000,
+      });
+    }
+  }
+
+  const created = await docker.createContainer({
+    name: TUNNEL_CONTAINER_NAME,
+    Image: 'cloudflare/cloudflared:latest',
+    Env: [`TUNNEL_TOKEN=${token}`],
+    Cmd: ['tunnel', '--no-autoupdate', 'run'],
+    HostConfig: {
+      NetworkMode: 'host',
+      RestartPolicy: { Name: 'unless-stopped' },
+    },
+  });
+  await created.start();
+
+  // Give cloudflared a moment to validate the token and report initial status
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+
+  let inspect = null;
+  let logs = [];
+  try {
+    inspect = await created.inspect();
+  } catch {
+    inspect = null;
+  }
+  try {
+    const raw = await created.logs({ stdout: true, stderr: true, tail: 50, timestamps: true });
+    logs = demuxDockerLogs(raw).map((line) => line.replaceAll(token, '[REDACTED]'));
+  } catch {
+    logs = [];
+  }
+
+  const isRestarting = inspect?.State?.Restarting === true;
+  const isRunning = inspect?.State?.Running === true && !isRestarting;
+  const uptime = isRestarting
+    ? 'Restarting (check logs)'
+    : isRunning
+      ? `Started ${inspect?.State?.StartedAt || ''}`
+      : inspect?.State?.Status || 'Stopped';
+
+  return {
+    isRunning,
+    containerId: created.id,
+    uptime,
+    logs,
+  };
+}
+
+// --- One-Time First-Run Setup Wizard Endpoints ---
+app.get('/api/setup/info', async (_req, res) => {
+  if (hasAnyAdminCredential()) {
+    return res.status(403).json({ error: 'Initial setup has already been completed.' });
+  }
+  try {
+    const [cpuInfo, mem, fsList, gpu] = await Promise.all([
+      si.cpu().catch(() => ({ brand: 'Unknown CPU', cores: os.cpus().length || 1 })),
+      si.mem().catch(() => ({ total: os.totalmem() })),
+      si.fsSize().catch(() => []),
+      detectHostGpuCapabilities(),
+    ]);
+    const mountedDrives = (fsList || [])
+      .filter((d) => d.mount && !isSystemMountProtected(d.mount))
+      .map((d) => ({
+        fs: d.fs,
+        type: d.type,
+        mount: d.mount,
+        sizeBytes: d.size || 0,
+        availableBytes: d.available || Math.max(0, (d.size || 0) - (d.used || 0)),
+      }));
+    return res.json({
+      hostname: os.hostname(),
+      appsBaseDir: APPS_BASE_DIR,
+      cpu: {
+        model: [cpuInfo.manufacturer, cpuInfo.brand].filter(Boolean).join(' ').trim() || 'Server CPU',
+        cores: cpuInfo.cores || os.cpus().length || 1,
+      },
+      memory: {
+        totalGb: Math.max(1, Math.round((mem.total || os.totalmem()) / 1024 ** 3)),
+      },
+      gpu,
+      mountedDrives,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to inspect setup environment: ${err.message}` });
+  }
+});
+
+app.post('/api/setup/complete', async (req, res) => {
+  if (hasAnyAdminCredential()) {
+    return res.status(403).json({ error: 'Setup has already been completed.' });
+  }
+  try {
+    const {
+      hostname,
+      password,
+      accentKey,
+      appsBaseDir,
+      defaultGpuForNewApps,
+      cloudflareToken,
+    } = req.body || {};
+
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ error: 'Admin password must be at least 8 characters.' });
+    }
+
+    const safeHost =
+      typeof hostname === 'string' && hostname.trim() ? validateHostname(hostname) : os.hostname();
+    const safeAccent =
+      typeof accentKey === 'string' && ['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)
+        ? accentKey
+        : 'lavender';
+    const safeAppsDir =
+      typeof appsBaseDir === 'string' && appsBaseDir.trim()
+        ? validateAppsBaseDir(appsBaseDir)
+        : APPS_BASE_DIR;
+    const gpuDefault =
+      typeof defaultGpuForNewApps === 'boolean' ? defaultGpuForNewApps : true;
+
+    let cleanTunnelToken = '';
+    if (typeof cloudflareToken === 'string' && cloudflareToken.trim()) {
+      cleanTunnelToken = extractCloudflareTunnelToken(cloudflareToken);
+    }
+
+    // Persist credentials & configuration to .env (and ensure SESSION_SECRET persists)
+    const envUpdates = {
+      ADMIN_PASSWORD: password,
+      APPS_BASE_DIR: safeAppsDir,
+    };
+    if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) {
+      sessionSecret = crypto.randomBytes(32).toString('hex');
+      envUpdates.SESSION_SECRET = sessionSecret;
+    }
+    persistEnvUpdates(envUpdates);
+
+    // Clear any legacy fallback claim hash once .env password is set
+    if (fs.existsSync(AUTH_HASH_FILE)) {
+      try {
+        fs.unlinkSync(AUTH_HASH_FILE);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    claimedPasswordRecord = null;
+
+    // Apply APPS_BASE_DIR live without requiring restart
+    APPS_BASE_DIR = path.resolve(safeAppsDir);
+    fs.mkdirSync(APPS_BASE_DIR, { recursive: true });
+
+    // Save appearance & GPU defaults
+    updateSettings({
+      accentKey: safeAccent,
+      defaultGpuForNewApps: gpuDefault,
+    });
+
+    // Apply hostname when hostnamectl is available
+    let hostnameApplied = safeHost === os.hostname();
+    if (!hostnameApplied) {
+      try {
+        await execFileAsync('hostnamectl', ['set-hostname', safeHost], { timeout: 5000 });
+        hostnameApplied = true;
+      } catch {
+        hostnameApplied = false;
+      }
+    }
+
+    // Optionally connect Cloudflare Tunnel
+    let tunnelResult = { status: 'skipped', message: '' };
+    if (cleanTunnelToken) {
+      try {
+        const started = await startCloudflareTunnelContainer(cleanTunnelToken);
+        tunnelResult = started.isRunning
+          ? {
+              status: 'connected',
+              message: 'Cloudflare Tunnel connected.',
+              containerId: started.containerId,
+              uptime: started.uptime,
+              logs: started.logs,
+            }
+          : {
+              status: 'error',
+              message:
+                started.logs.filter(Boolean).slice(-1)[0] ||
+                'Tunnel container exited immediately. You can retry in Settings → Cloudflare Tunnel.',
+              containerId: started.containerId,
+              uptime: started.uptime,
+              logs: started.logs,
+            };
+      } catch (tunnelErr) {
+        tunnelResult = {
+          status: 'error',
+          message: `Tunnel setup failed (${tunnelErr.message}). You can retry in Settings → Cloudflare Tunnel.`,
+        };
+      }
+    }
+
+    const token = signSessionToken();
+    return res.json({
+      ok: true,
+      token,
+      expiresIn: 86400,
+      hostname: os.hostname(),
+      hostnameApplied,
+      appsBaseDir: APPS_BASE_DIR,
+      accentKey: safeAccent,
+      defaultGpuForNewApps: gpuDefault,
+      tunnel: tunnelResult,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
 });
 
 // --- Protected Telemetry Endpoint ---
@@ -2077,101 +2327,27 @@ app.post('/api/settings/tunnel/connect', requireAuth, async (req, res) => {
   }
 
   try {
-    // Remove existing container if present
-    try {
-      const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
-      await existing.remove({ force: true });
-    } catch {
-      // Container did not exist
-    }
+    const result = await startCloudflareTunnelContainer(token);
 
-    // Ensure cloudflare/cloudflared:latest image exists locally
-    try {
-      await docker.getImage('cloudflare/cloudflared:latest').inspect();
-    } catch {
-      try {
-        await new Promise((resolve, reject) => {
-          docker.pull('cloudflare/cloudflared:latest', (err, stream) => {
-            if (err) return reject(err);
-            let streamError = null;
-            docker.modem.followProgress(
-              stream,
-              (pullErr) => {
-                if (pullErr) return reject(pullErr);
-                if (streamError) return reject(new Error(streamError));
-                return resolve();
-              },
-              (event) => {
-                if (event?.error || event?.errorDetail?.message) {
-                  streamError = event.errorDetail?.message || event.error;
-                }
-              },
-            );
-          });
-        });
-      } catch {
-        await execFileAsync('docker', ['pull', 'cloudflare/cloudflared:latest'], {
-          timeout: 180000,
-        });
-      }
-    }
-
-    const created = await docker.createContainer({
-      name: TUNNEL_CONTAINER_NAME,
-      Image: 'cloudflare/cloudflared:latest',
-      Env: [`TUNNEL_TOKEN=${token}`],
-      Cmd: ['tunnel', '--no-autoupdate', 'run'],
-      HostConfig: {
-        NetworkMode: 'host',
-        RestartPolicy: { Name: 'unless-stopped' },
-      },
-    });
-    await created.start();
-
-    // Give cloudflared a moment to validate the token and report initial status
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-
-    let inspect;
-    let logs = [];
-    try {
-      inspect = await created.inspect();
-    } catch {
-      inspect = null;
-    }
-    try {
-      const raw = await created.logs({ stdout: true, stderr: true, tail: 50, timestamps: true });
-      logs = demuxDockerLogs(raw).map((line) => line.replaceAll(token, '[REDACTED]'));
-    } catch {
-      logs = [];
-    }
-
-    const isRestarting = inspect?.State?.Restarting === true;
-    const isRunning = inspect?.State?.Running === true && !isRestarting;
-    const uptime = isRestarting
-      ? 'Restarting (check logs)'
-      : isRunning
-        ? `Started ${inspect?.State?.StartedAt || ''}`
-        : inspect?.State?.Status || 'Stopped';
-
-    if (!isRunning) {
-      const lastLine = logs.filter(Boolean).slice(-1)[0] || '';
+    if (!result.isRunning) {
+      const lastLine = result.logs.filter(Boolean).slice(-1)[0] || '';
       return res.status(500).json({
         error: lastLine
           ? `Tunnel container did not stay running: ${lastLine}`
           : 'Tunnel container exited immediately. Verify your Cloudflare Tunnel token.',
         status: 'disconnected',
-        containerId: created.id,
-        uptime,
-        logs,
+        containerId: result.containerId,
+        uptime: result.uptime,
+        logs: result.logs,
       });
     }
 
     return res.json({
       ok: true,
       status: 'connected',
-      containerId: created.id,
-      uptime,
-      logs,
+      containerId: result.containerId,
+      uptime: result.uptime,
+      logs: result.logs,
     });
   } catch (err) {
     return res.status(500).json({ error: `Cloudflare Tunnel setup failed: ${err.message}` });

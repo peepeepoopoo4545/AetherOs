@@ -134,24 +134,28 @@ fi
 
 VITE_MOCK_MODE=false npm run build
 
-# Generate persistent .env if not already present
+# Generate persistent .env if not already present (leaving ADMIN_PASSWORD blank for Setup Wizard)
 ENV_FILE="${INSTALL_DIR}/.env"
-if [[ -f "${ENV_FILE}" ]] && grep -qE '^ADMIN_PASSWORD=.+' "${ENV_FILE}"; then
-  ADMIN_PASSWORD="$(grep -E '^ADMIN_PASSWORD=' "${ENV_FILE}" | cut -d '=' -f2- | tr -d '"')"
+if [[ -f "${ENV_FILE}" ]]; then
+  if grep -qE '^ADMIN_PASSWORD=.+' "${ENV_FILE}"; then
+    ADMIN_SETUP_STATUS="Preserved (existing admin password kept)"
+  else
+    ADMIN_SETUP_STATUS="Pending — complete the First-Time Setup Wizard in your browser"
+  fi
 else
-  ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
   SESSION_SECRET="$(openssl rand -hex 32)"
   cat > "${ENV_FILE}" <<EOF
 PORT=8080
 VITE_MOCK_MODE=false
 APPS_BASE_DIR=${APPS_DIR}
 BACKUP_BASE_DIR=${BACKUP_DIR}
-ADMIN_PASSWORD=${ADMIN_PASSWORD}
+ADMIN_PASSWORD=
 SESSION_SECRET=${SESSION_SECRET}
 GITHUB_REPO=${DETECTED_GITHUB_REPO}
 GITHUB_BRANCH=main
 EOF
   chmod 600 "${ENV_FILE}"
+  ADMIN_SETUP_STATUS="Pending — complete the First-Time Setup Wizard in your browser"
 fi
 
 # ------------------------------------------------------------------------------
@@ -196,6 +200,6 @@ echo "  AetherOS Installation Complete"
 echo "=============================================================================="
 echo "  Local Access URL : http://${SERVER_IP}:8080"
 echo "  GPU Status       : ${GPU_STATUS}"
-echo "  Admin Password   : ${ADMIN_PASSWORD}"
+echo "  Admin Setup      : ${ADMIN_SETUP_STATUS}"
 echo "  Service Status   : systemctl status server-os"
 echo "=============================================================================="

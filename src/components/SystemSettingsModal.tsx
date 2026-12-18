@@ -33,6 +33,7 @@ import {
   fetchNetworkAndFirewall,
   fetchSystemSettings,
   fetchTunnelStatus,
+  IS_MOCK_MODE,
   mutateUfwRule,
   pruneDockerSystem,
   restoreAppBackup,
@@ -80,6 +81,7 @@ interface SystemSettingsModalProps {
   onRequestPowerAction: (action: 'reboot' | 'shutdown') => void;
   onAppsNeedRefresh: () => Promise<void>;
   onLockSession: () => void;
+  onPreviewSetupWizard?: () => void;
 }
 
 const NAV_TABS: { key: SettingsTabKey; label: string; icon: typeof Sliders }[] = [
@@ -107,6 +109,7 @@ export function SystemSettingsModal({
   onRequestPowerAction,
   onAppsNeedRefresh,
   onLockSession,
+  onPreviewSetupWizard,
 }: SystemSettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabKey>(initialTab);
   const [loading, setLoading] = useState(false);
@@ -622,6 +625,30 @@ export function SystemSettingsModal({
                     })}
                   </div>
                 </div>
+
+                {IS_MOCK_MODE && onPreviewSetupWizard && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                    <div>
+                      <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
+                        First-Time Setup Wizard
+                      </h3>
+                      <p className="mt-1 text-xs text-[#9E9FA8]">
+                        Preview the 4-step Material You onboarding experience shown on fresh Ubuntu Server installations.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onPreviewSetupWizard();
+                      }}
+                      className="inline-flex items-center gap-2 rounded-full bg-[var(--md-secondary-container)] px-5 py-2.5 text-xs font-semibold text-[var(--md-on-secondary-container)] transition hover:opacity-90"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      Preview Setup Wizard
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex justify-end">
                   <button

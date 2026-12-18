@@ -6,6 +6,7 @@ import { BottomDock } from './components/BottomDock';
 import { ContainerDrawer } from './components/ContainerDrawer';
 import { FileExplorerModal } from './components/FileExplorerModal';
 import { PowerConfirmModal } from './components/PowerConfirmModal';
+import { SetupWizard } from './components/SetupWizard';
 import { SettingsTabKey, SystemSettingsModal } from './components/SystemSettingsModal';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { TelemetryGrid } from './components/TelemetryGrid';
@@ -42,6 +43,7 @@ import {
   AuthStatus,
   InstalledApp,
   MaterialAccentKey,
+  SetupCompleteResponse,
   StreamProgressEvent,
   SystemSettingsData,
   SystemStats,
@@ -71,6 +73,7 @@ export default function App() {
     authenticated: IS_MOCK_MODE,
   });
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [setupPreviewOpen, setSetupPreviewOpen] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(!IS_MOCK_MODE);
   const [apiError, setApiError] = useState<string | null>(null);
 
@@ -160,6 +163,11 @@ export default function App() {
         const status = await fetchAuthStatus();
         if (!active) return;
         setAuthStatus(status);
+        if (status.requiresSetup && !IS_MOCK_MODE) {
+          setAuthModalOpen(false);
+          setLoadingInitial(false);
+          return;
+        }
         if (!status.authenticated && !IS_MOCK_MODE) {
           setAuthModalOpen(true);
           setLoadingInitial(false);
@@ -300,6 +308,20 @@ export default function App() {
     await setupAdminPassword(password);
     setAuthStatus({ requiresAuth: true, requiresSetup: false, authenticated: true });
     await refreshWorkspace();
+  };
+
+  const handleWizardCompleted = async (result: SetupCompleteResponse) => {
+    if (result.accentKey in MATERIAL_ACCENTS) {
+      setAccentKey(result.accentKey);
+    }
+    setDefaultGpuForNewApps(Boolean(result.defaultGpuForNewApps));
+    setSetupPreviewOpen(false);
+    setAuthModalOpen(false);
+    setAuthStatus({ requiresAuth: true, requiresSetup: false, authenticated: true });
+    await refreshWorkspace();
+    if (result.tunnel?.status === 'error' && result.tunnel.message) {
+      setApiError(result.tunnel.message);
+    }
   };
 
   const handleOpenLogsFromDock = () => {
@@ -465,6 +487,7 @@ export default function App() {
           setApps(next);
         }}
         onLockSession={handleLockSession}
+        onPreviewSetupWizard={() => setSetupPreviewOpen(true)}
       />
 
       <SystemUpdateModal
@@ -496,13 +519,22 @@ export default function App() {
       />
 
       <AuthModal
-        isOpen={authModalOpen}
+        isOpen={authModalOpen && !(!IS_MOCK_MODE && authStatus.requiresSetup)}
         requiresSetup={authStatus.requiresSetup}
-        blocking={!IS_MOCK_MODE && !authStatus.authenticated}
+        blocking={!IS_MOCK_MODE && !authStatus.authenticated && !authStatus.requiresSetup}
         isMockMode={IS_MOCK_MODE}
         onClose={() => setAuthModalOpen(false)}
         onLogin={handleLogin}
         onSetup={handleSetup}
+      />
+
+      <SetupWizard
+        isOpen={(!IS_MOCK_MODE && authStatus.requiresSetup) || (IS_MOCK_MODE && setupPreviewOpen)}
+        isPreview={IS_MOCK_MODE && setupPreviewOpen}
+        accentKey={accentKey}
+        onChangeAccent={handleChangeAccent}
+        onCompleted={handleWizardCompleted}
+        onClosePreview={() => setSetupPreviewOpen(false)}
       />
 
       <WebUiPreviewModal

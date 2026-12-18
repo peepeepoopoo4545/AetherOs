@@ -16,6 +16,9 @@ import {
   InstalledApp,
   MaterialAccentKey,
   NetworkFirewallData,
+  SetupCompletePayload,
+  SetupCompleteResponse,
+  SetupEnvironmentInfo,
   SmbShareListResponse,
   StreamProgressEvent,
   SystemSettingsData,
@@ -36,6 +39,7 @@ import {
   extractCloudflareTunnelToken,
   normalizeGithubRepo,
   resolveEffectiveWebUrl,
+  validateAppsBaseDir,
   validateCustomLaunchUrl,
   validateHostname,
   validateSmbShareName,
@@ -622,6 +626,101 @@ export async function setupAdminPassword(password: string): Promise<string> {
   });
   inMemoryToken = data.token;
   return data.token;
+}
+
+export async function fetchSetupEnvironment(): Promise<SetupEnvironmentInfo> {
+  if (IS_MOCK_MODE) {
+    return {
+      hostname: mockStats.hostname,
+      appsBaseDir: '/opt/server-os/apps',
+      cpu: {
+        model: mockStats.cpu.model,
+        cores: mockStats.cpu.cores,
+      },
+      memory: {
+        totalGb: mockStats.memory.totalGb,
+      },
+      gpu: structuredClone(mockStats.gpu),
+      mountedDrives: mockDrives.mounted
+        .filter((d) => !d.protected)
+        .map((d) => ({
+          fs: d.fs,
+          type: d.type,
+          mount: d.mount,
+          sizeBytes: d.sizeBytes,
+          availableBytes: d.availableBytes,
+        })),
+    };
+  }
+  return apiFetch<SetupEnvironmentInfo>('/api/setup/info');
+}
+
+export async function completeInitialSetup(
+  payload: SetupCompletePayload,
+): Promise<SetupCompleteResponse> {
+  const safeHost = validateHostname(payload.hostname);
+  const safeAppsDir = validateAppsBaseDir(payload.appsBaseDir);
+  if (!payload.password || payload.password.length < 8) {
+    throw new Error('Admin password must be at least 8 characters.');
+  }
+  const cleanTunnelToken =
+    payload.cloudflareToken && payload.cloudflareToken.trim()
+      ? extractCloudflareTunnelToken(payload.cloudflareToken)
+      : '';
+
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 650));
+    mockStats.hostname = safeHost;
+    mockDrives.appsBaseDir = safeAppsDir;
+    mockSettings.general.hostname = safeHost;
+    mockSettings.general.accentKey = payload.accentKey;
+    mockSettings.gpuDefaults.defaultGpuForNewApps = payload.defaultGpuForNewApps;
+    let tunnelStatus: 'connected' | 'skipped' = 'skipped';
+    let tunnelMessage = '';
+    if (cleanTunnelToken) {
+      const now = new Date().toISOString();
+      mockTunnelStatus = {
+        status: 'connected',
+        containerId: 'cf-94f8a21bc042',
+        uptime: `Started ${now}`,
+        logs: [
+          `${now} INF Starting tunnel tunnelID=7e4f29a1-c842-48ab-910b`,
+          `${now} INF Connection registered connIndex=0 location=SJC02`,
+          `${now} INF Connection registered connIndex=1 location=LAX04`,
+          `${now} INF Forwarding ingress traffic to http://localhost:8080`,
+        ],
+      };
+      tunnelStatus = 'connected';
+      tunnelMessage = 'Cloudflare Tunnel connected.';
+    }
+    inMemoryToken = 'preview-session-token';
+    return {
+      ok: true,
+      token: inMemoryToken,
+      hostname: safeHost,
+      appsBaseDir: safeAppsDir,
+      accentKey: payload.accentKey,
+      defaultGpuForNewApps: payload.defaultGpuForNewApps,
+      tunnel: {
+        status: tunnelStatus,
+        message: tunnelMessage,
+      },
+    };
+  }
+
+  const data = await apiFetch<SetupCompleteResponse>('/api/setup/complete', {
+    method: 'POST',
+    body: JSON.stringify({
+      hostname: safeHost,
+      password: payload.password,
+      accentKey: payload.accentKey,
+      appsBaseDir: safeAppsDir,
+      defaultGpuForNewApps: payload.defaultGpuForNewApps,
+      cloudflareToken: cleanTunnelToken || undefined,
+    }),
+  });
+  inMemoryToken = data.token;
+  return data;
 }
 
 export async function fetchSystemStats(): Promise<SystemStats> {

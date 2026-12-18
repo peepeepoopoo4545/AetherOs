@@ -40,6 +40,47 @@ export function extractCloudflareTunnelToken(input) {
   return candidate;
 }
 
+const PROTECTED_APPS_ROOTS = new Set([
+  '/',
+  '/bin',
+  '/boot',
+  '/dev',
+  '/etc',
+  '/lib',
+  '/lib32',
+  '/lib64',
+  '/proc',
+  '/root',
+  '/run',
+  '/sbin',
+  '/snap',
+  '/sys',
+  '/tmp',
+  '/usr',
+  '/var',
+]);
+
+export function validateAppsBaseDir(input) {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw || raw.includes('\0') || /[\r\n]/.test(raw)) {
+    throw new Error('App data directory must be a valid absolute path.');
+  }
+  if (!raw.startsWith('/')) {
+    throw new Error('App data directory must start with "/".');
+  }
+  if (raw.split('/').some((seg) => seg === '..')) {
+    throw new Error('App data directory must not contain ".." segments.');
+  }
+  const normalized = raw.replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
+  if (PROTECTED_APPS_ROOTS.has(normalized)) {
+    throw new Error(`"${normalized}" is a protected system directory. Choose a subfolder like /opt/server-os/apps or /mnt/pool/apps.`);
+  }
+  if (/^\/(proc|sys|dev|boot|bin|sbin|lib|lib32|lib64|usr|etc)(\/|$)/.test(normalized)) {
+    throw new Error(`"${normalized}" is inside a protected system directory.`);
+  }
+  return normalized;
+}
+
 export function validateHostname(input) {
   const clean = typeof input === 'string' ? input.trim() : '';
   if (!HOSTNAME_RE.test(clean)) {
