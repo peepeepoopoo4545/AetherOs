@@ -129,7 +129,7 @@ echo "${INITIAL_COMMIT}" > "${INSTALL_DIR}/.git-commit"
 cd "${INSTALL_DIR}"
 npm install --legacy-peer-deps
 if [[ -f "${INSTALL_DIR}/backend/package.json" ]]; then
-  npm install --prefix "${INSTALL_DIR}/backend" --omit=dev
+  npm install --prefix "${INSTALL_DIR}/backend" --omit=dev --no-audit --no-fund
 fi
 
 VITE_MOCK_MODE=false npm run build
@@ -182,7 +182,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now server-os
+systemctl enable server-os
+systemctl restart server-os
 
 SERVER_IP="$(hostname -I | awk '{print $1}')"
 if [[ -z "${SERVER_IP}" ]]; then

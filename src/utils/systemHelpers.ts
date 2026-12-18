@@ -32,6 +32,39 @@ const TIMEZONE_RE = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/;
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 const UFW_SPEC_RE = /^(\d{1,5})(?:\/(tcp|udp))?$/i;
 const SMB_NAME_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+const CF_TOKEN_RE = /^[A-Za-z0-9+/=._-]{16,4096}$/;
+
+export function extractCloudflareTunnelToken(input: string): string {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw) {
+    throw new Error('Please paste a valid Cloudflare Tunnel connector token or install command.');
+  }
+  if (/[;&|`$<>]/.test(raw)) {
+    throw new Error('Cloudflare Tunnel token input contains invalid characters.');
+  }
+
+  let candidate = '';
+  const flagMatch = raw.match(/--token(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s]+))/i);
+  const serviceMatch = raw.match(/service\s+install\s+(?:"([^"]+)"|'([^']+)'|([^\s]+))/i);
+  const envMatch = raw.match(/TUNNEL_TOKEN=(?:"([^"]+)"|'([^']+)'|([^\s]+))/i);
+
+  if (flagMatch) {
+    candidate = flagMatch[1] || flagMatch[2] || flagMatch[3] || '';
+  } else if (serviceMatch) {
+    candidate = serviceMatch[1] || serviceMatch[2] || serviceMatch[3] || '';
+  } else if (envMatch) {
+    candidate = envMatch[1] || envMatch[2] || envMatch[3] || '';
+  } else {
+    candidate = raw.replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
+  }
+
+  if (!CF_TOKEN_RE.test(candidate)) {
+    throw new Error(
+      'Invalid Cloudflare Tunnel token. Paste either the connector token (eyJ...) or the full cloudflared / docker run command.',
+    );
+  }
+  return candidate;
+}
 
 export function validateHostname(input: string): string {
   const clean = input.trim();

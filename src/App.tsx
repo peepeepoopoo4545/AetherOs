@@ -337,9 +337,7 @@ export default function App() {
         <TopStatusBar
           stats={stats}
           isMockMode={IS_MOCK_MODE}
-          accentKey={accentKey}
           versionInfo={versionInfo}
-          onChangeAccent={handleChangeAccent}
           onRequestPowerAction={(action) => setPowerAction(action)}
           onOpenAuth={() => setAuthModalOpen(true)}
           onOpenSettings={() => openSettingsTab('general')}

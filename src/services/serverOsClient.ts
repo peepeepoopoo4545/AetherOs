@@ -33,6 +33,7 @@ import {
 } from '../utils/pathGuard';
 import {
   applyResourceLimitsToCompose,
+  extractCloudflareTunnelToken,
   normalizeGithubRepo,
   resolveEffectiveWebUrl,
   validateCustomLaunchUrl,
@@ -495,6 +496,14 @@ function authHeaders(): Record<string, string> {
   return headers;
 }
 
+function formatHttpErrorMessage(url: string, status: number, serverError?: string): string {
+  if (serverError) return serverError;
+  if (status === 404) {
+    return `API route not found (${url}, 404). The running AetherOS backend appears outdated — run "sudo systemctl restart server-os" or re-run install.sh.`;
+  }
+  return `Request failed (${status})`;
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -505,7 +514,9 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
+    const err = new Error(
+      formatHttpErrorMessage(url, res.status, typeof data.error === 'string' ? data.error : undefined),
+    ) as Error & {
       status?: number;
     };
     err.status = res.status;
@@ -524,9 +535,11 @@ async function readNdjsonStream(
     headers: authHeaders(),
     body: JSON.stringify(body),
   });
-  if (!res.ok && !res.body) {
+  if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Stream request failed (${res.status})`);
+    throw new Error(
+      formatHttpErrorMessage(url, res.status, typeof data.error === 'string' ? data.error : undefined),
+    );
   }
   if (!res.body) {
     const single = (await res.json()) as StreamProgressEvent;
@@ -1593,10 +1606,7 @@ export async function fetchTunnelStatus(): Promise<CloudflareTunnelStatus> {
 }
 
 export async function connectCloudflareTunnel(token: string): Promise<CloudflareTunnelStatus> {
-  const clean = token.trim();
-  if (!clean || clean.length < 16 || /\s/.test(clean)) {
-    throw new Error('Please paste a valid Cloudflare Tunnel connector token.');
-  }
+  const clean = extractCloudflareTunnelToken(token);
   if (IS_MOCK_MODE) {
     await new Promise((r) => setTimeout(r, 550));
     const now = new Date().toISOString();
@@ -1613,10 +1623,18 @@ export async function connectCloudflareTunnel(token: string): Promise<Cloudflare
     };
     return structuredClone(mockTunnelStatus);
   }
-  await apiFetch('/api/settings/tunnel/connect', {
+  const res = await apiFetch<Partial<CloudflareTunnelStatus>>('/api/settings/tunnel/connect', {
     method: 'POST',
     body: JSON.stringify({ token: clean }),
   });
+  if (res.status && Array.isArray(res.logs)) {
+    return {
+      status: res.status,
+      containerId: res.containerId || '',
+      uptime: res.uptime || '',
+      logs: res.logs,
+    };
+  }
   return fetchTunnelStatus();
 }
 

@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as yaml from 'js-yaml';
 import {
   applyResourceLimitsToCompose,
+  extractCloudflareTunnelToken,
   normalizeGithubRepo,
   parseAetherSmbShares,
   parseDockerStatsOutput,
@@ -153,4 +154,30 @@ services:
   };
   assert.equal(parsedCleared.services.localai.deploy.resources.limits, undefined);
   assert.equal(parsedCleared.services.localai.deploy.resources.reservations.devices.length, 1);
+});
+
+test('extractCloudflareTunnelToken accepts raw tokens and full Cloudflare install commands safely', () => {
+  const sampleToken = 'eyJhIjoiYWJjZGVmMTIzNDU2Nzg5MCIsInQiOiIwMTIzNDU2NyIsInMiOiJhYmNkZWYifQ==';
+
+  assert.equal(extractCloudflareTunnelToken(sampleToken), sampleToken);
+  assert.equal(extractCloudflareTunnelToken(`"${sampleToken}"`), sampleToken);
+  assert.equal(
+    extractCloudflareTunnelToken(`sudo cloudflared service install ${sampleToken}`),
+    sampleToken,
+  );
+  assert.equal(
+    extractCloudflareTunnelToken(
+      `docker run cloudflare/cloudflared:latest tunnel --no-autoupdate run --token "${sampleToken}"`,
+    ),
+    sampleToken,
+  );
+  assert.equal(
+    extractCloudflareTunnelToken(`TUNNEL_TOKEN='${sampleToken}'`),
+    sampleToken,
+  );
+
+  assert.throws(() => extractCloudflareTunnelToken(''));
+  assert.throws(() => extractCloudflareTunnelToken('too-short'));
+  assert.throws(() => extractCloudflareTunnelToken(`sudo cloudflared service install ${sampleToken}; rm -rf /`));
+  assert.throws(() => extractCloudflareTunnelToken(`${sampleToken} && id`));
 });

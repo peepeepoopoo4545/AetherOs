@@ -1,48 +1,68 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpCircle,
+  CheckCircle2,
+  ChevronDown,
   Lock,
   Power,
   RotateCw,
   Settings,
 } from 'lucide-react';
-import { MATERIAL_ACCENTS } from '../theme/materialYou';
-import { MaterialAccentKey, SystemStats, SystemVersionInfo } from '../types/serverOs';
+import { SystemStats, SystemVersionInfo } from '../types/serverOs';
 import { formatNetworkSpeed, formatUptime } from '../utils/telemetryFormat';
 
 interface TopStatusBarProps {
   stats: SystemStats;
   isMockMode: boolean;
-  accentKey: MaterialAccentKey;
   versionInfo: SystemVersionInfo | null;
-  onChangeAccent: (key: MaterialAccentKey) => void;
   onRequestPowerAction: (action: 'reboot' | 'shutdown') => void;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onOpenUpdates: () => void;
 }
 
-const ACCENT_ORDER: MaterialAccentKey[] = ['lavender', 'sage', 'ocean', 'terracotta'];
-
 export function TopStatusBar({
   stats,
   isMockMode,
-  accentKey,
   versionInfo,
-  onChangeAccent,
   onRequestPowerAction,
   onOpenAuth,
   onOpenSettings,
   onOpenUpdates,
 }: TopStatusBarProps) {
   const [clock, setClock] = useState(() => new Date());
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const formattedTime = clock.toLocaleTimeString([], {
     hour: '2-digit',
@@ -56,10 +76,12 @@ export function TopStatusBar({
     day: 'numeric',
   });
 
+  const updateAvailable = Boolean(versionInfo?.updateAvailable);
+
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--md-outline-variant)] bg-[#121318]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6 lg:flex-nowrap lg:gap-4">
-        {/* Zone 1: Brand, Host IP, & Update Pill */}
+        {/* Zone 1: Brand & Host IP */}
         <div className="flex min-w-0 items-center gap-3">
           <span className="font-display text-lg font-semibold tracking-tight text-[var(--md-on-surface)] whitespace-nowrap shrink-0">
             AetherOS
@@ -75,21 +97,6 @@ export function TopStatusBar({
               Up {formatUptime(stats.uptimeSeconds)}
             </span>
           </div>
-
-          {versionInfo?.updateAvailable && (
-            <button
-              type="button"
-              onClick={onOpenUpdates}
-              style={{
-                backgroundColor: 'var(--md-primary-container)',
-                color: 'var(--md-on-primary-container)',
-              }}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition hover:opacity-90 whitespace-nowrap shrink-0"
-            >
-              <ArrowUpCircle size={13} aria-hidden="true" />
-              <span>Update Available</span>
-            </button>
-          )}
         </div>
 
         {/* Zone 2: Live System Clock & Network Throughput */}
@@ -122,82 +129,119 @@ export function TopStatusBar({
           )}
         </div>
 
-        {/* Zone 3: Material You Accent Picker + Settings + Power Controls */}
+        {/* Zone 3: System Dropdown Menu & Update Status Pill */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Quick Material Accent Picker */}
-          <div
-            role="group"
-            aria-label="Material You theme accent"
-            className="hidden sm:flex items-center gap-1 rounded-full bg-[#1E1F25] p-1 border border-[var(--md-outline-variant)]"
-          >
-            {ACCENT_ORDER.map((key) => {
-              const item = MATERIAL_ACCENTS[key];
-              const active = accentKey === key;
-              return (
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label="System menu"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] whitespace-nowrap shrink-0"
+            >
+              <Settings size={14} aria-hidden="true" />
+              <span className="hidden sm:inline">System</span>
+              <ChevronDown
+                size={13}
+                aria-hidden="true"
+                className={`transition-transform duration-150 ${menuOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="System actions"
+                className="absolute right-0 mt-2 w-48 overflow-hidden rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-1.5 shadow-2xl"
+              >
                 <button
-                  key={key}
                   type="button"
-                  onClick={() => onChangeAccent(key)}
-                  aria-label={`Set theme accent to ${item.label}`}
-                  aria-pressed={active}
-                  title={item.label}
-                  className={`flex h-7 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
-                      : 'text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)]'
-                  }`}
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenSettings();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#282A30]"
                 >
-                  <span
-                    className="h-2.5 w-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: item.swatch }}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden 2xl:inline">{item.label.split(' ')[0]}</span>
+                  <Settings size={14} aria-hidden="true" className="text-[var(--md-on-surface-variant)]" />
+                  <span>Settings</span>
                 </button>
-              );
-            })}
+
+                {!isMockMode && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAuth();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#282A30]"
+                  >
+                    <Lock size={14} aria-hidden="true" className="text-[var(--md-on-surface-variant)]" />
+                    <span>Session</span>
+                  </button>
+                )}
+
+                <div className="my-1 h-px bg-[var(--md-outline-variant)]" role="separator" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRequestPowerAction('reboot');
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#282A30]"
+                >
+                  <RotateCw size={14} aria-hidden="true" className="text-[var(--md-on-surface-variant)]" />
+                  <span>Reboot</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRequestPowerAction('shutdown');
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#FFDAD6] transition-colors hover:bg-[#3A2326]"
+                >
+                  <Power size={14} aria-hidden="true" />
+                  <span>Shutdown</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={onOpenSettings}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#282A30] px-3 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] whitespace-nowrap shrink-0"
-            aria-label="Open System Settings"
+            onClick={onOpenUpdates}
+            style={
+              updateAvailable
+                ? {
+                    backgroundColor: 'var(--md-primary-container)',
+                    color: 'var(--md-on-primary-container)',
+                  }
+                : undefined
+            }
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+              updateAvailable
+                ? 'hover:opacity-90'
+                : 'border border-[var(--md-outline-variant)] bg-[#1E1F25] text-[#C2F1CB] hover:bg-[#282A30]'
+            }`}
           >
-            <Settings size={14} aria-hidden="true" />
-            <span className="hidden xl:inline">Settings</span>
-          </button>
-
-          {!isMockMode && (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#282A30] px-3 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] whitespace-nowrap shrink-0"
-              aria-label="Manage admin session"
-            >
-              <Lock size={14} aria-hidden="true" />
-              <span className="hidden xl:inline">Session</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => onRequestPowerAction('reboot')}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#282A30] px-3 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] whitespace-nowrap shrink-0"
-            aria-label="Reboot server"
-          >
-            <RotateCw size={14} aria-hidden="true" />
-            <span className="hidden sm:inline">Reboot</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onRequestPowerAction('shutdown')}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#3A2326] px-3 text-xs font-medium text-[#FFDAD6] transition-colors hover:bg-[#4D2D31] whitespace-nowrap shrink-0"
-            aria-label="Shut down server"
-          >
-            <Power size={14} aria-hidden="true" />
-            <span className="hidden sm:inline">Shutdown</span>
+            {updateAvailable ? (
+              <>
+                <ArrowUpCircle size={14} aria-hidden="true" />
+                <span>Update Available</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={14} aria-hidden="true" className="text-[#A6D5B0]" />
+                <span>Up to Date</span>
+              </>
+            )}
           </button>
         </div>
       </div>

@@ -185,16 +185,35 @@ export function SystemSettingsModal({
   useEffect(() => {
     if (!isOpen) return;
     if (activeTab === 'network') {
-      fetchNetworkAndFirewall().then(setNetData).catch(() => {});
+      fetchNetworkAndFirewall()
+        .then(setNetData)
+        .catch((err) => {
+          setBanner({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Failed to load network settings.',
+          });
+        });
     } else if (activeTab === 'tunnel') {
-      fetchTunnelStatus().then(setTunnel).catch(() => {});
+      fetchTunnelStatus()
+        .then(setTunnel)
+        .catch((err) => {
+          setBanner({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Failed to load Cloudflare Tunnel status.',
+          });
+        });
     } else if (activeTab === 'backups') {
       fetchBackups()
         .then((res) => {
           setBackupDir(res.backupDir);
           setBackups(res.backups);
         })
-        .catch(() => {});
+        .catch((err) => {
+          setBanner({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Failed to load backups.',
+          });
+        });
     }
   }, [isOpen, activeTab]);
 
@@ -288,6 +307,19 @@ export function SystemSettingsModal({
       setTunnel(status);
       setCfToken('');
       notifyOk('Cloudflare Tunnel container started and connected.');
+    } catch (err) {
+      notifyErr(err);
+      fetchTunnelStatus().then(setTunnel).catch(() => {});
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRefreshTunnel = async () => {
+    setLoading(true);
+    try {
+      const status = await fetchTunnelStatus();
+      setTunnel(status);
     } catch (err) {
       notifyErr(err);
     } finally {
@@ -878,15 +910,18 @@ export function SystemSettingsModal({
                   <form onSubmit={handleConnectTunnel} className="mt-5 space-y-4">
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-[#C4C6D0]">
-                        Cloudflare Tunnel Token
+                        Cloudflare Tunnel Token or Install Command
                       </label>
                       <input
                         type="password"
                         value={cfToken}
                         onChange={(e) => setCfToken(e.target.value)}
-                        placeholder="eyJhIjoi... (paste connector token from Cloudflare Zero Trust dashboard)"
+                        placeholder="eyJhIjoi... or sudo cloudflared service install eyJ..."
                         className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
+                      <p className="mt-1.5 text-[11px] text-[#9E9FA8]">
+                        Paste either the connector token (<span className="font-mono">eyJ...</span>) or the full <span className="font-mono">cloudflared</span> / <span className="font-mono">docker run</span> snippet from Cloudflare Zero Trust — the token is extracted automatically and passed via environment variable.
+                      </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {tunnel?.status === 'connected' && (
@@ -911,13 +946,24 @@ export function SystemSettingsModal({
                 </div>
 
                 <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-semibold uppercase tracking-wider text-[#9E9FA8]">
                       cloudflared Container Logs
                     </h4>
-                    {tunnel?.uptime && (
-                      <span className="font-mono text-[11px] text-[#9E9FA8]">{tunnel.uptime}</span>
-                    )}
+                    <div className="flex items-center gap-3">
+                      {tunnel?.uptime && (
+                        <span className="font-mono text-[11px] text-[#9E9FA8]">{tunnel.uptime}</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleRefreshTunnel}
+                        disabled={loading}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-outline-variant)] px-3 py-1 text-[11px] font-medium text-[#C4C6D0] hover:bg-[#282A30] disabled:opacity-40"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Refresh Status
+                      </button>
+                    </div>
                   </div>
                   <div className="max-h-48 overflow-y-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3 font-mono text-[11px] text-[#C4C6D0]">
                     {tunnel?.logs.length ? (

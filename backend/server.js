@@ -31,6 +31,7 @@ import {
 import { normalizeDockerHubResult } from './hubHelper.js';
 import {
   applyResourceLimitsToCompose,
+  extractCloudflareTunnelToken,
   normalizeGithubRepo,
   parseAetherSmbShares,
   parseDockerStatsOutput,
@@ -1746,7 +1747,7 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
     if (fs.existsSync(path.join(ROOT_DIR, 'backend/package.json'))) {
       await execFileAsync(
         'npm',
-        ['install', '--prefix', path.join(ROOT_DIR, 'backend'), '--omit=dev'],
+        ['install', '--prefix', path.join(ROOT_DIR, 'backend'), '--omit=dev', '--no-audit', '--no-fund'],
         { cwd: ROOT_DIR, timeout: 300000 },
       );
     }
@@ -2050,11 +2051,16 @@ app.get('/api/settings/tunnel', requireAuth, async (_req, res) => {
       logs = [];
     }
 
-    const isRunning = inspect.State?.Running === true;
+    const isRestarting = inspect.State?.Restarting === true;
+    const isRunning = inspect.State?.Running === true && !isRestarting;
     return res.json({
       status: isRunning ? 'connected' : 'disconnected',
       containerId: inspect.Id || '',
-      uptime: isRunning ? `Started ${inspect.State?.StartedAt || ''}` : inspect.State?.Status || 'Stopped',
+      uptime: isRestarting
+        ? 'Restarting (check logs)'
+        : isRunning
+          ? `Started ${inspect.State?.StartedAt || ''}`
+          : inspect.State?.Status || 'Stopped',
       logs,
     });
   } catch (err) {
@@ -2063,12 +2069,14 @@ app.get('/api/settings/tunnel', requireAuth, async (_req, res) => {
 });
 
 app.post('/api/settings/tunnel/connect', requireAuth, async (req, res) => {
+  let token;
   try {
-    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-    if (!rawToken || /\s/.test(rawToken) || rawToken.length < 16) {
-      return res.status(400).json({ error: 'Valid Cloudflare Tunnel token is required.' });
-    }
+    token = extractCloudflareTunnelToken(req.body?.token);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
 
+  try {
     // Remove existing container if present
     try {
       const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
@@ -2081,18 +2089,38 @@ app.post('/api/settings/tunnel/connect', requireAuth, async (req, res) => {
     try {
       await docker.getImage('cloudflare/cloudflared:latest').inspect();
     } catch {
-      await new Promise((resolve, reject) => {
-        docker.pull('cloudflare/cloudflared:latest', (err, stream) => {
-          if (err) return reject(err);
-          docker.modem.followProgress(stream, (pullErr) => (pullErr ? reject(pullErr) : resolve()));
+      try {
+        await new Promise((resolve, reject) => {
+          docker.pull('cloudflare/cloudflared:latest', (err, stream) => {
+            if (err) return reject(err);
+            let streamError = null;
+            docker.modem.followProgress(
+              stream,
+              (pullErr) => {
+                if (pullErr) return reject(pullErr);
+                if (streamError) return reject(new Error(streamError));
+                return resolve();
+              },
+              (event) => {
+                if (event?.error || event?.errorDetail?.message) {
+                  streamError = event.errorDetail?.message || event.error;
+                }
+              },
+            );
+          });
         });
-      });
+      } catch {
+        await execFileAsync('docker', ['pull', 'cloudflare/cloudflared:latest'], {
+          timeout: 180000,
+        });
+      }
     }
 
     const created = await docker.createContainer({
       name: TUNNEL_CONTAINER_NAME,
       Image: 'cloudflare/cloudflared:latest',
-      Cmd: ['tunnel', '--no-autoupdate', 'run', '--token', rawToken],
+      Env: [`TUNNEL_TOKEN=${token}`],
+      Cmd: ['tunnel', '--no-autoupdate', 'run'],
       HostConfig: {
         NetworkMode: 'host',
         RestartPolicy: { Name: 'unless-stopped' },
@@ -2100,10 +2128,50 @@ app.post('/api/settings/tunnel/connect', requireAuth, async (req, res) => {
     });
     await created.start();
 
+    // Give cloudflared a moment to validate the token and report initial status
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    let inspect;
+    let logs = [];
+    try {
+      inspect = await created.inspect();
+    } catch {
+      inspect = null;
+    }
+    try {
+      const raw = await created.logs({ stdout: true, stderr: true, tail: 50, timestamps: true });
+      logs = demuxDockerLogs(raw).map((line) => line.replaceAll(token, '[REDACTED]'));
+    } catch {
+      logs = [];
+    }
+
+    const isRestarting = inspect?.State?.Restarting === true;
+    const isRunning = inspect?.State?.Running === true && !isRestarting;
+    const uptime = isRestarting
+      ? 'Restarting (check logs)'
+      : isRunning
+        ? `Started ${inspect?.State?.StartedAt || ''}`
+        : inspect?.State?.Status || 'Stopped';
+
+    if (!isRunning) {
+      const lastLine = logs.filter(Boolean).slice(-1)[0] || '';
+      return res.status(500).json({
+        error: lastLine
+          ? `Tunnel container did not stay running: ${lastLine}`
+          : 'Tunnel container exited immediately. Verify your Cloudflare Tunnel token.',
+        status: 'disconnected',
+        containerId: created.id,
+        uptime,
+        logs,
+      });
+    }
+
     return res.json({
       ok: true,
       status: 'connected',
       containerId: created.id,
+      uptime,
+      logs,
     });
   } catch (err) {
     return res.status(500).json({ error: `Cloudflare Tunnel setup failed: ${err.message}` });
@@ -2170,6 +2238,13 @@ app.post('/api/system/:action', requireAuth, (req, res) => {
       }
     });
   }, 800);
+});
+
+// --- JSON 404 Fallback for Unknown API Routes ---
+app.use('/api', (req, res) => {
+  return res.status(404).json({
+    error: `API route not found (${req.method} ${req.originalUrl}).`,
+  });
 });
 
 // --- Serve Built React Frontend Static Files ---

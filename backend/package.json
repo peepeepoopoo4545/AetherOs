@@ -12,8 +12,10 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "js-yaml": "^4.1.0",
-    "node-pty": "^1.0.0",
     "systeminformation": "^5.23.5",
     "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.0.0"
   }
 }
