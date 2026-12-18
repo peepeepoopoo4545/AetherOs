@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ==============================================================================
+# AetherOS — Automated Ubuntu Server Setup & Boot Script
+# Installs Node.js v22 LTS, Docker + Compose, NVIDIA Container Toolkit (if GPU
+# detected), compiles the React UI, configures systemd, and launches on port 8080.
+# ==============================================================================
+
+INSTALL_DIR="/opt/server-os"
+APPS_DIR="${INSTALL_DIR}/apps"
+SERVICE_FILE="/etc/systemd/system/server-os.service"
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Error: Please run this installer as root (e.g. sudo ./install.sh)."
+  exit 1
+fi
+
+echo "==> [1/6] Installing prerequisite system packages..."
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync
+
+# ------------------------------------------------------------------------------
+# 1. Install Node.js v22 LTS via NodeSource if missing or < v22
+# ------------------------------------------------------------------------------
+NEED_NODE=true
+if command -v node >/dev/null 2>&1; then
+  NODE_MAJOR="$(node -v | sed -E 's/^v([0-9]+).*/\1/')"
+  if [[ "${NODE_MAJOR}" -ge 22 ]]; then
+    NEED_NODE=false
+    echo "    Node.js $(node -v) already installed."
+  fi
+fi
+
+if [[ "${NEED_NODE}" == "true" ]]; then
+  echo "==> [2/6] Installing Node.js v22 LTS via NodeSource..."
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  apt-get install -y nodejs
+else
+  echo "==> [2/6] Node.js v22+ check passed."
+fi
+
+# ------------------------------------------------------------------------------
+# 2. Install Docker Engine & Docker Compose plugin if missing
+# ------------------------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1; then
+  echo "==> [3/6] Installing Docker Engine and Docker Compose plugin..."
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+
+  ARCH="$(dpkg --print-architecture)"
+  CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+  echo \
+    "deb [arch=${ARCH} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu \
+    ${CODENAME} stable" > /etc/apt/sources.list.d/docker.list
+
+  apt-get update -y
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  systemctl enable --now docker
+else
+  echo "==> [3/6] Docker already installed ($(docker --version))."
+  systemctl enable --now docker || true
+fi
+
+# ------------------------------------------------------------------------------
+# 3. Detect GPU & Configure NVIDIA Container Toolkit if NVIDIA GPU is present
+# ------------------------------------------------------------------------------
+GPU_STATUS="CPU-only (no hardware GPU detected)"
+if lspci | grep -qi nvidia; then
+  echo "==> [4/6] NVIDIA GPU detected! Installing NVIDIA Container Toolkit..."
+  curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | \
+    gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+  curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
+    sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
+    tee /etc/apt/sources.list.d/nvidia-container-toolkit.list >/dev/null
+
+  apt-get update -y
+  apt-get install -y nvidia-container-toolkit
+  nvidia-ctk runtime configure --runtime=docker
+  systemctl restart docker
+
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1 || echo 'NVIDIA GPU')"
+    GPU_STATUS="NVIDIA GPU enabled (${GPU_NAME} + nvidia-container-toolkit configured)"
+  else
+    GPU_STATUS="NVIDIA hardware detected (nvidia-container-toolkit configured; ensure host NVIDIA driver is loaded)"
+  fi
+elif [[ -d /dev/dri ]]; then
+  echo "==> [4/6] /dev/dri render device detected (Intel/AMD iGPU passthrough ready)."
+  GPU_STATUS="Intel/AMD iGPU ready (/dev/dri passthrough available)"
+else
+  echo "==> [4/6] No NVIDIA or /dev/dri GPU detected. Continuing in CPU-only mode."
+fi
+
+# ------------------------------------------------------------------------------
+# 4. Deploy Project to /opt/server-os, Install Dependencies, & Build React UI
+# ------------------------------------------------------------------------------
+echo "==> [5/6] Copying project to ${INSTALL_DIR} and building frontend..."
+mkdir -p "${INSTALL_DIR}" "${APPS_DIR}"
+
+rsync -a --delete \
+  --exclude node_modules \
+  --exclude backend/node_modules \
+  --exclude dist \
+  --exclude .git \
+  --exclude .playwright-cli \
+  --exclude .env \
+  "${SOURCE_DIR}/" "${INSTALL_DIR}/"
+
+cd "${INSTALL_DIR}"
+npm install
+if [[ -f "${INSTALL_DIR}/backend/package.json" ]]; then
+  npm install --prefix "${INSTALL_DIR}/backend" --omit=dev
+fi
+
+VITE_MOCK_MODE=false npm run build
+
+# Generate persistent .env if not already present
+ENV_FILE="${INSTALL_DIR}/.env"
+if [[ -f "${ENV_FILE}" ]] && grep -qE '^ADMIN_PASSWORD=.+' "${ENV_FILE}"; then
+  ADMIN_PASSWORD="$(grep -E '^ADMIN_PASSWORD=' "${ENV_FILE}" | cut -d '=' -f2- | tr -d '"')"
+else
+  ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
+  SESSION_SECRET="$(openssl rand -hex 32)"
+  cat > "${ENV_FILE}" <<EOF
+PORT=8080
+VITE_MOCK_MODE=false
+APPS_BASE_DIR=${APPS_DIR}
+ADMIN_PASSWORD=${ADMIN_PASSWORD}
+SESSION_SECRET=${SESSION_SECRET}
+EOF
+  chmod 600 "${ENV_FILE}"
+fi
+
+# ------------------------------------------------------------------------------
+# 5. Create and Enable systemd Service
+# ------------------------------------------------------------------------------
+echo "==> [6/6] Configuring systemd service (${SERVICE_FILE})..."
+NODE_BIN="$(command -v node)"
+cat > "${SERVICE_FILE}" <<EOF
+[Unit]
+Description=AetherOS Web Server Operating System
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${INSTALL_DIR}
+EnvironmentFile=${ENV_FILE}
+ExecStart=${NODE_BIN} ${INSTALL_DIR}/backend/server.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now server-os
+
+SERVER_IP="$(hostname -I | awk '{print $1}')"
+if [[ -z "${SERVER_IP}" ]]; then
+  SERVER_IP="localhost"
+fi
+
+echo ""
+echo "=============================================================================="
+echo "  AetherOS Installation Complete"
+echo "=============================================================================="
+echo "  Local Access URL : http://${SERVER_IP}:8080"
+echo "  GPU Status       : ${GPU_STATUS}"
+echo "  Admin Password   : ${ADMIN_PASSWORD}"
+echo "  Service Status   : systemctl status server-os"
+echo "=============================================================================="

@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+:root {
+  --md-surface: #121318;
+  --md-surface-low: #1A1B20;
+  --md-surface-container: #1E1F25;
+  --md-surface-high: #282A30;
+  --md-surface-highest: #33353C;
+  --md-outline-variant: rgba(227, 226, 230, 0.12);
+  --md-on-surface: #E4E2E6;
+  --md-on-surface-variant: #C4C6D0;
+
+  /* Dynamic Material You Accent Defaults (Lavender) */
+  --md-primary: #B8C4FF;
+  --md-on-primary: #1E295E;
+  --md-primary-container: #4F5B92;
+  --md-on-primary-container: #DCE2FF;
+  --md-secondary-container: #3E4559;
+  --md-on-secondary-container: #DBE1F9;
+  --md-tertiary: #E2BBE9;
+}
+
+@theme {
+  --font-display: "Plus Jakarta Sans", "DM Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--md-surface);
+    color: var(--md-on-surface);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Material You Tonal Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(196, 198, 208, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(196, 198, 208, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
