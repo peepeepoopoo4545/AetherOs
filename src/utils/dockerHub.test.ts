@@ -101,6 +101,24 @@ test('buildStructuredComposeYaml emits valid YAML and composes cleanly with GPU 
   assert.ok(parsed.services.ollama.devices.includes('/dev/dri:/dev/dri'));
 });
 
+test('buildStructuredComposeYaml supports command and networkMode host', () => {
+  const hostYaml = buildStructuredComposeYaml({
+    slug: 'homeassistant',
+    image: 'homeassistant/home-assistant',
+    ports: [{ hostPort: 8123, containerPort: 8123, protocol: 'tcp' }],
+    volumes: [],
+    env: [],
+    command: 'hass --config /config',
+    networkMode: 'host',
+  });
+  const parsed = yaml.load(hostYaml) as {
+    services: { homeassistant: { network_mode?: string; command?: string; ports?: string[] } };
+  };
+  assert.equal(parsed.services.homeassistant.network_mode, 'host');
+  assert.equal(parsed.services.homeassistant.command, 'hass --config /config');
+  assert.equal(parsed.services.homeassistant.ports, undefined);
+});
+
 test('formatPullCount formats thousands, millions, and billions cleanly', () => {
   assert.equal(formatPullCount(950), '950 pulls');
   assert.equal(formatPullCount(45000000), '45M pulls');

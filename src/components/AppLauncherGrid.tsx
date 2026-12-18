@@ -305,7 +305,7 @@ export function AppLauncherGrid({
                   </span>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {app.webUrl && isRunning && (
+                    {app.webUrl && /^https?:\/\//i.test(app.webUrl) && isRunning && (
                       isMockMode ? (
                         <button
                           type="button"

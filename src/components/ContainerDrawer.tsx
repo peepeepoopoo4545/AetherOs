@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import {
+  Archive,
+  ArrowUpCircle,
   ExternalLink,
   Eye,
   EyeOff,
+  Gauge,
+  Globe,
   Play,
   RefreshCw,
   RotateCw,
   Square,
+  Terminal,
   Trash2,
   X,
   Zap,
 } from 'lucide-react';
-import { InstalledApp } from '../types/serverOs';
+import { AppOverride, InstalledApp, StreamProgressEvent } from '../types/serverOs';
 import { AppIcon } from './AppIcon';
 import { UninstallConfirmModal } from './UninstallConfirmModal';
 
@@ -27,6 +32,17 @@ interface ContainerDrawerProps {
   ) => Promise<void>;
   onFetchLogs: (appId: string) => Promise<string[]>;
   onOpenWebUiPreview: (app: InstalledApp) => void;
+  onSaveOverride: (appId: string, override: AppOverride) => Promise<void>;
+  onSaveResources: (
+    appId: string,
+    limits: { memoryLimitMb: number | null; cpuLimit: number | null },
+  ) => Promise<void>;
+  onUpdateContainer: (
+    appId: string,
+    onProgress: (ev: StreamProgressEvent) => void,
+  ) => Promise<void>;
+  onBackupApp: (slug: string) => Promise<void>;
+  onOpenContainerShell: (app: InstalledApp) => void;
 }
 
 type DrawerTab = 'logs' | 'config' | 'compose';
@@ -39,6 +55,11 @@ export function ContainerDrawer({
   onAction,
   onFetchLogs,
   onOpenWebUiPreview,
+  onSaveOverride,
+  onSaveResources,
+  onUpdateContainer,
+  onBackupApp,
+  onOpenContainerShell,
 }: ContainerDrawerProps) {
   const [activeTab, setActiveTab] = useState<DrawerTab>('logs');
   const [logs, setLogs] = useState<string[]>([]);
@@ -47,13 +68,34 @@ export function ContainerDrawer({
   const [revealedEnvKeys, setRevealedEnvKeys] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  // Override & Resource cap controls
+  const [overrideProtocol, setOverrideProtocol] = useState<'http' | 'https'>('http');
+  const [overridePort, setOverridePort] = useState<string>('');
+  const [overrideCustomUrl, setOverrideCustomUrl] = useState<string>('');
+  const [memLimitMb, setMemLimitMb] = useState<number>(0);
+  const [cpuLimitCores, setCpuLimitCores] = useState<number>(0);
+  const [updateStreamMsg, setUpdateStreamMsg] = useState<string | null>(null);
+
   useEffect(() => {
     setUninstallModalOpen(false);
     setFeedback(null);
+    setUpdateStreamMsg(null);
     if (!app) {
       setLogs([]);
       return;
     }
+
+    setOverrideProtocol(app.override?.protocol || 'http');
+    setOverridePort(
+      app.override?.primaryPort
+        ? String(app.override.primaryPort)
+        : app.webPort
+          ? String(app.webPort)
+          : '',
+    );
+    setOverrideCustomUrl(app.override?.customUrl || '');
+    setMemLimitMb(app.memoryLimitMb || 0);
+    setCpuLimitCores(app.cpuLimit || 0);
 
     let cancelled = false;
     const loadLogs = async () => {
@@ -162,11 +204,19 @@ export function ContainerDrawer({
                 <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--md-on-surface-variant)]">
                   {app.image} · ID {app.id.slice(0, 12)}
                 </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[#C4C6D0]">
+                  <span className="rounded-full bg-[#282A30] px-2.5 py-0.5">
+                    CPU {app.cpuPercent.toFixed(1)}%
+                  </span>
+                  <span className="rounded-full bg-[#282A30] px-2.5 py-0.5">
+                    RAM {app.memoryMb} MB
+                  </span>
+                </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {app.webUrl && isRunning && (
+              {app.webUrl && /^https?:\/\//i.test(app.webUrl) && isRunning && (
                 isMockMode ? (
                   <button
                     type="button"
@@ -302,6 +352,68 @@ export function ContainerDrawer({
               </button>
             </div>
 
+            {/* Maintenance Row: Update Container, Backup Now, Container Shell */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={async () => {
+                  setBusyAction('update');
+                  setFeedback(null);
+                  setUpdateStreamMsg('Starting image update...');
+                  try {
+                    await onUpdateContainer(app.id, (ev) => setUpdateStreamMsg(ev.message));
+                    setFeedback('Container updated to latest image.');
+                  } catch (err) {
+                    setFeedback(err instanceof Error ? err.message : 'Container update failed.');
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40"
+              >
+                <ArrowUpCircle size={13} aria-hidden="true" />
+                <span>{busyAction === 'update' ? 'Updating...' : 'Update Container'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={async () => {
+                  setBusyAction('backup');
+                  setFeedback(null);
+                  try {
+                    await onBackupApp(app.slug);
+                    setFeedback(`Created .tar.gz backup archive for ${app.slug}.`);
+                  } catch (err) {
+                    setFeedback(err instanceof Error ? err.message : 'Backup failed.');
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40"
+              >
+                <Archive size={13} aria-hidden="true" />
+                <span>{busyAction === 'backup' ? 'Backing up...' : 'Backup Now'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!isRunning}
+                onClick={() => onOpenContainerShell(app)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40"
+              >
+                <Terminal size={13} aria-hidden="true" />
+                <span>Container Shell</span>
+              </button>
+            </div>
+
+            {updateStreamMsg && (
+              <p className="rounded-xl bg-[#121318] px-3 py-2 font-mono text-[11px] text-[#C4C6D0]">
+                {updateStreamMsg}
+              </p>
+            )}
+
             {feedback && (
               <p className="text-xs font-medium" style={{ color: 'var(--md-primary)' }} role="status">
                 {feedback}
@@ -314,7 +426,7 @@ export function ContainerDrawer({
             {(
               [
                 ['logs', 'Logs'],
-                ['config', 'Ports & Env'],
+                ['config', 'Ports & Config'],
                 ['compose', 'Compose YAML'],
               ] as const
             ).map(([tabKey, label]) => {
@@ -380,6 +492,150 @@ export function ContainerDrawer({
 
             {activeTab === 'config' && (
               <div className="space-y-6">
+                {/* Web UI Protocol & Primary Port Override */}
+                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
+                    <Globe size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
+                    <span>Web UI Protocol &amp; Launch URL</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#9E9FA8]">Protocol</label>
+                      <select
+                        value={overrideProtocol}
+                        onChange={(e) =>
+                          setOverrideProtocol(e.target.value === 'https' ? 'https' : 'http')
+                        }
+                        className="h-9 w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 text-xs text-[#E4E2E6]"
+                      >
+                        <option value="http">http://</option>
+                        <option value="https">https://</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#9E9FA8]">Primary Port</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={overridePort}
+                        onChange={(e) => setOverridePort(e.target.value)}
+                        placeholder="e.g., 8096"
+                        className="h-9 w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[#E4E2E6]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#9E9FA8]">
+                        Custom URL (optional)
+                      </label>
+                      <input
+                        type="url"
+                        value={overrideCustomUrl}
+                        onChange={(e) => setOverrideCustomUrl(e.target.value)}
+                        placeholder="https://app.example.com"
+                        className="h-9 w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[#E4E2E6]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={async () => {
+                        setBusyAction('override');
+                        setFeedback(null);
+                        try {
+                          await onSaveOverride(app.id, {
+                            protocol: overrideProtocol,
+                            primaryPort: overridePort ? Number(overridePort) : null,
+                            customUrl: overrideCustomUrl.trim(),
+                          });
+                          setFeedback('Saved Web UI launch URL override.');
+                        } catch (err) {
+                          setFeedback(
+                            err instanceof Error ? err.message : 'Failed to save URL override.',
+                          );
+                        } finally {
+                          setBusyAction(null);
+                        }
+                      }}
+                      className="rounded-full bg-[var(--md-primary-container)] px-4 py-1.5 text-xs font-medium text-[var(--md-on-primary-container)]"
+                    >
+                      Save Launch Override
+                    </button>
+                  </div>
+                </div>
+
+                {/* Resource Caps: CPU & RAM */}
+                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
+                    <Gauge size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
+                    <span>Memory &amp; CPU Resource Limits</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px] text-[#C4C6D0]">
+                        <span>Memory Limit</span>
+                        <span className="font-mono">
+                          {memLimitMb > 0 ? `${memLimitMb} MB` : 'Unlimited'}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={16384}
+                        step={256}
+                        value={memLimitMb}
+                        onChange={(e) => setMemLimitMb(Number(e.target.value))}
+                        className="w-full accent-[var(--md-primary)]"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px] text-[#C4C6D0]">
+                        <span>CPU Core Limit</span>
+                        <span className="font-mono">
+                          {cpuLimitCores > 0 ? `${cpuLimitCores} cores` : 'Unlimited'}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={16}
+                        step={0.5}
+                        value={cpuLimitCores}
+                        onChange={(e) => setCpuLimitCores(Number(e.target.value))}
+                        className="w-full accent-[var(--md-primary)]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={async () => {
+                        setBusyAction('resources');
+                        setFeedback(null);
+                        try {
+                          await onSaveResources(app.id, {
+                            memoryLimitMb: memLimitMb > 0 ? memLimitMb : null,
+                            cpuLimit: cpuLimitCores > 0 ? cpuLimitCores : null,
+                          });
+                          setFeedback('Applied live Docker CPU/RAM limits.');
+                        } catch (err) {
+                          setFeedback(
+                            err instanceof Error ? err.message : 'Failed to apply resource caps.',
+                          );
+                        } finally {
+                          setBusyAction(null);
+                        }
+                      }}
+                      className="rounded-full bg-[var(--md-primary-container)] px-4 py-1.5 text-xs font-medium text-[var(--md-on-primary-container)]"
+                    >
+                      Apply Resource Caps
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   <h3 className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
                     Port Mappings

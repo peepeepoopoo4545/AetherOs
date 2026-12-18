@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   List,
   Lock,
+  Network,
   RefreshCw,
   Shield,
   Trash2,
@@ -30,7 +31,8 @@ import {
   uploadFile,
 } from '../services/serverOsClient';
 import { DrivesResponse, FileEntry, FileListingResponse } from '../types/serverOs';
-import { isSystemMountProtected } from '../utils/pathGuard';
+import { isCriticalSystemPath, isSystemMountProtected } from '../utils/pathGuard';
+import { SmbShareModal } from './SmbShareModal';
 
 interface FileExplorerModalProps {
   isOpen: boolean;
@@ -103,6 +105,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
   // Mount label inputs per block device
   const [mountLabels, setMountLabels] = useState<Record<string, string>>({});
   const [busyDevice, setBusyDevice] = useState<string | null>(null);
+  const [smbTargetFolder, setSmbTargetFolder] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -502,6 +505,16 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={isCriticalSystemPath(listing.currentPath)}
+                      onClick={() => setSmbTargetFolder(listing.currentPath)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Network size={13} aria-hidden="true" />
+                      <span>Network Share (SMB)</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => {
                         setCreatingFolder((prev) => !prev);
                         setNewFolderName('');
@@ -745,7 +758,18 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                     </div>
                                   ) : (
                                     <div className="inline-flex items-center gap-1">
-                                      {!entry.isDirectory && (
+                                      {entry.isDirectory ? (
+                                        <button
+                                          type="button"
+                                          disabled={entry.protected}
+                                          onClick={() => setSmbTargetFolder(entry.path)}
+                                          aria-label={`Share ${entry.name} over SMB`}
+                                          title="Network Share (SMB)"
+                                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#33353C] hover:text-[var(--md-on-surface)] disabled:opacity-30"
+                                        >
+                                          <Network size={13} />
+                                        </button>
+                                      ) : (
                                         <button
                                           type="button"
                                           onClick={() => downloadFile(entry.path, entry.name)}
@@ -977,6 +1001,12 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
           </div>
         </div>
       </div>
+
+      <SmbShareModal
+        isOpen={Boolean(smbTargetFolder)}
+        folderPath={smbTargetFolder}
+        onClose={() => setSmbTargetFolder(null)}
+      />
     </div>
   );
 }

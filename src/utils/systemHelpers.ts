@@ -1,0 +1,328 @@
+import * as yaml from 'js-yaml';
+import type { ComposeFile } from './composeGpu';
+
+export interface ParsedUfwRule {
+  num: number;
+  to: string;
+  action: string;
+  from: string;
+}
+
+export interface ParsedUfwStatus {
+  active: boolean;
+  rules: ParsedUfwRule[];
+}
+
+export interface ManagedSmbShare {
+  name: string;
+  path: string;
+  readOnly: boolean;
+  guestOk: boolean;
+  comment: string;
+}
+
+export interface ParsedContainerStat {
+  id: string;
+  cpuPercent: number;
+  memoryMb: number;
+}
+
+const HOSTNAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/;
+const TIMEZONE_RE = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/;
+const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
+const UFW_SPEC_RE = /^(\d{1,5})(?:\/(tcp|udp))?$/i;
+const SMB_NAME_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+
+export function validateHostname(input: string): string {
+  const clean = input.trim();
+  if (!HOSTNAME_RE.test(clean)) {
+    throw new Error('Hostname must be 1–63 alphanumeric characters or hyphens.');
+  }
+  return clean;
+}
+
+export function validateTimezone(input: string): string {
+  const clean = input.trim();
+  if (!TIMEZONE_RE.test(clean) || clean.includes('..')) {
+    throw new Error('Invalid IANA timezone identifier.');
+  }
+  return clean;
+}
+
+export function normalizeGithubRepo(input: string): string {
+  let clean = input.trim();
+  if (!clean) return '';
+  if (clean.startsWith('https://github.com/')) {
+    clean = clean.slice('https://github.com/'.length);
+  } else if (clean.startsWith('git@github.com:')) {
+    clean = clean.slice('git@github.com:'.length);
+  }
+  clean = clean.replace(/\.git$/i, '').replace(/\/+$/, '');
+  const parts = clean.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    clean = `${parts[0]}/${parts[1]}`;
+  }
+  if (!GITHUB_REPO_RE.test(clean) || clean.includes('..')) {
+    throw new Error('GitHub repository must be in "owner/repo" format.');
+  }
+  return clean;
+}
+
+export function validateUfwPortSpec(spec: string): string {
+  const clean = spec.trim().toLowerCase();
+  const match = clean.match(UFW_SPEC_RE);
+  if (!match) {
+    throw new Error('Port must be 1–65535 (optionally followed by /tcp or /udp).');
+  }
+  const portNum = Number(match[1]);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error('Port number must be between 1 and 65535.');
+  }
+  return match[2] ? `${portNum}/${match[2]}` : String(portNum);
+}
+
+export function parseUfwStatusOutput(stdout: string): ParsedUfwStatus {
+  const lines = stdout.split(/\r?\n/);
+  const statusLine = lines.find((l) => /^Status:/i.test(l.trim())) || '';
+  const active = /\bactive\b/i.test(statusLine) && !/\binactive\b/i.test(statusLine);
+  const rules: ParsedUfwRule[] = [];
+
+  for (const line of lines) {
+    const match = line.match(/^\[\s*(\d+)\s*\]\s+(.+?)\s+(ALLOW IN|ALLOW OUT|ALLOW|DENY IN|DENY|REJECT IN|REJECT)\s+(.+)$/i);
+    if (match) {
+      rules.push({
+        num: Number(match[1]),
+        to: match[2].trim(),
+        action: match[3].trim().toUpperCase(),
+        from: match[4].trim(),
+      });
+    }
+  }
+
+  return { active, rules };
+}
+
+export function validateCustomLaunchUrl(url: string): string {
+  const clean = url.trim();
+  if (!clean) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error('Custom launch URL must be a valid http:// or https:// URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Custom launch URL must use http:// or https://.');
+  }
+  return parsed.toString().replace(/\/$/, '');
+}
+
+export function resolveEffectiveWebUrl(params: {
+  host: string;
+  protocol?: 'http' | 'https';
+  primaryPort?: number | null;
+  customUrl?: string;
+  fallbackPort?: number | null;
+}): { webPort: number | null; webUrl: string | null } {
+  const custom = params.customUrl?.trim() || '';
+  const port = params.primaryPort || params.fallbackPort || null;
+  const proto = params.protocol === 'https' ? 'https' : 'http';
+  if (custom) {
+    return { webPort: port, webUrl: custom };
+  }
+  return {
+    webPort: port,
+    webUrl: port ? `${proto}://${params.host}:${port}` : null,
+  };
+}
+
+export function validateSmbShareName(name: string): string {
+  const clean = name.trim();
+  if (!SMB_NAME_RE.test(clean)) {
+    throw new Error('Share name must be 1–32 letters, numbers, hyphens, or underscores.');
+  }
+  return clean;
+}
+
+export function parseAetherSmbShares(smbConf: string): ManagedSmbShare[] {
+  const shares: ManagedSmbShare[] = [];
+  const blockRe =
+    /# --- AETHEROS_SHARE_START:([a-zA-Z0-9_-]+) ---\r?\n([\s\S]*?)# --- AETHEROS_SHARE_END:\1 ---/g;
+
+  let match: RegExpExecArray | null;
+  while ((match = blockRe.exec(smbConf)) !== null) {
+    const name = match[1];
+    const body = match[2];
+    const pathMatch = body.match(/^\s*path\s*=\s*(.+)$/m);
+    const readOnlyMatch = body.match(/^\s*read only\s*=\s*(yes|no)/im);
+    const guestMatch = body.match(/^\s*guest ok\s*=\s*(yes|no)/im);
+    const commentMatch = body.match(/^\s*comment\s*=\s*(.+)$/m);
+    shares.push({
+      name,
+      path: pathMatch ? pathMatch[1].trim() : '',
+      readOnly: readOnlyMatch ? readOnlyMatch[1].toLowerCase() === 'yes' : false,
+      guestOk: guestMatch ? guestMatch[1].toLowerCase() === 'yes' : false,
+      comment: commentMatch ? commentMatch[1].trim() : `AetherOS share (${name})`,
+    });
+  }
+  return shares;
+}
+
+export function upsertAetherSmbShare(smbConf: string, share: ManagedSmbShare): string {
+  const safeName = validateSmbShareName(share.name);
+  const cleaned = removeAetherSmbShare(smbConf, safeName).trimEnd();
+  const block = [
+    `# --- AETHEROS_SHARE_START:${safeName} ---`,
+    `[${safeName}]`,
+    `   comment = ${(share.comment || `AetherOS share (${safeName})`).replace(/[\r\n]/g, ' ')}`,
+    `   path = ${share.path.replace(/[\r\n]/g, '')}`,
+    `   browseable = yes`,
+    `   read only = ${share.readOnly ? 'yes' : 'no'}`,
+    `   guest ok = ${share.guestOk ? 'yes' : 'no'}`,
+    `   create mask = 0664`,
+    `   directory mask = 0775`,
+    `# --- AETHEROS_SHARE_END:${safeName} ---`,
+  ].join('\n');
+
+  return cleaned ? `${cleaned}\n\n${block}\n` : `${block}\n`;
+}
+
+export function removeAetherSmbShare(smbConf: string, shareName: string): string {
+  const safeName = validateSmbShareName(shareName);
+  const blockRe = new RegExp(
+    `\\r?\\n?# --- AETHEROS_SHARE_START:${safeName} ---[\\s\\S]*?# --- AETHEROS_SHARE_END:${safeName} ---\\r?\\n?`,
+    'g',
+  );
+  return smbConf.replace(blockRe, '\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function parseMemUnitToMb(rawValue: string): number {
+  const match = rawValue.trim().match(/^([\d.]+)\s*(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB|kB)?$/i);
+  if (!match) return 0;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num)) return 0;
+  const unit = (match[2] || 'B').toLowerCase();
+  switch (unit) {
+    case 'b':
+      return Math.round(num / (1024 * 1024));
+    case 'kib':
+    case 'kb':
+      return Math.round(num / 1024);
+    case 'mib':
+    case 'mb':
+      return Math.round(num);
+    case 'gib':
+    case 'gb':
+      return Math.round(num * 1024);
+    case 'tib':
+    case 'tb':
+      return Math.round(num * 1024 * 1024);
+    default:
+      return Math.round(num);
+  }
+}
+
+export function parseDockerStatsOutput(stdout: string): Map<string, ParsedContainerStat> {
+  const map = new Map<string, ParsedContainerStat>();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const [idPart, cpuPart, memPart] = line.split('|');
+    if (!idPart) continue;
+    const id = idPart.trim();
+    const cpuPercent = Math.round((parseFloat((cpuPart || '0').replace('%', '')) || 0) * 10) / 10;
+    const memUsedStr = (memPart || '0MiB').split('/')[0] || '0MiB';
+    const memoryMb = parseMemUnitToMb(memUsedStr);
+    map.set(id, { id, cpuPercent, memoryMb });
+  }
+  return map;
+}
+
+export function updateEnvFileContent(
+  existingContent: string,
+  updates: Record<string, string>,
+): string {
+  const lines = existingContent ? existingContent.split(/\r?\n/) : [];
+  const handled = new Set<string>();
+  const nextLines = lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) {
+      return line;
+    }
+    const eqIdx = line.indexOf('=');
+    const key = line.slice(0, eqIdx).trim();
+    if (Object.prototype.hasOwnProperty.call(updates, key)) {
+      handled.add(key);
+      const safeVal = String(updates[key]).replace(/[\r\n]/g, '');
+      return `${key}=${safeVal}`;
+    }
+    return line;
+  });
+
+  for (const [key, value] of Object.entries(updates)) {
+    if (!handled.has(key)) {
+      const safeVal = String(value).replace(/[\r\n]/g, '');
+      nextLines.push(`${key}=${safeVal}`);
+    }
+  }
+
+  return `${nextLines.join('\n').replace(/\n+$/, '')}\n`;
+}
+
+export function applyResourceLimitsToCompose(
+  yamlContent: string,
+  limits: { memoryLimitMb?: number | null; cpuLimit?: number | null },
+  targetServiceName?: string,
+): string {
+  const parsed = yaml.load(yamlContent) as ComposeFile | null;
+  if (!parsed || typeof parsed !== 'object' || !parsed.services || typeof parsed.services !== 'object') {
+    throw new Error('Docker Compose YAML must define a valid "services" mapping.');
+  }
+
+  const keys = Object.keys(parsed.services);
+  if (keys.length === 0) throw new Error('Docker Compose YAML contains no services.');
+  const targetKey = targetServiceName && parsed.services[targetServiceName] ? targetServiceName : keys[0];
+  const service = parsed.services[targetKey];
+  if (!service || typeof service !== 'object') {
+    throw new Error('Target service definition is invalid.');
+  }
+
+  const memMb = limits.memoryLimitMb && limits.memoryLimitMb > 0 ? Math.round(limits.memoryLimitMb) : null;
+  const cpus = limits.cpuLimit && limits.cpuLimit > 0 ? Number(limits.cpuLimit.toFixed(2)) : null;
+
+  if (memMb !== null || cpus !== null) {
+    service.deploy = service.deploy ?? {};
+    service.deploy.resources = service.deploy.resources ?? {};
+    const existingLimits = { ...(service.deploy.resources.limits || {}) };
+    if (memMb !== null) {
+      existingLimits.memory = `${memMb}M`;
+    } else {
+      delete existingLimits.memory;
+    }
+    if (cpus !== null) {
+      existingLimits.cpus = String(cpus);
+    } else {
+      delete existingLimits.cpus;
+    }
+    if (Object.keys(existingLimits).length > 0) {
+      service.deploy.resources.limits = existingLimits;
+    } else {
+      delete service.deploy.resources.limits;
+    }
+  } else if (service.deploy?.resources?.limits) {
+    delete service.deploy.resources.limits;
+    if (Object.keys(service.deploy.resources).length === 0) {
+      delete service.deploy.resources;
+    }
+    if (Object.keys(service.deploy).length === 0) {
+      delete service.deploy;
+    }
+  }
+
+  return yaml.dump(parsed, {
+    indent: 2,
+    lineWidth: 100,
+    noRefs: true,
+    sortKeys: false,
+  });
+}

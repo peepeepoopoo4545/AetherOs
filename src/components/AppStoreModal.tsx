@@ -34,6 +34,7 @@ interface AppStoreModalProps {
   catalog: AppCatalogTemplate[];
   installedApps: InstalledApp[];
   hostGpu: GpuMetrics;
+  defaultGpuForNewApps?: boolean;
   onClose: () => void;
   onInstall: (params: {
     template: AppCatalogTemplate;
@@ -44,7 +45,18 @@ interface AppStoreModalProps {
 
 const CATEGORIES = ['All', 'Media', 'AI & ML', 'Cloud', 'Network', 'Utilities'] as const;
 const HUB_PRESETS = ['linuxserver', 'popular', 'ollama', 'postgres', 'uptime-kuma', 'nginx'] as const;
-type StoreMode = 'curated' | 'hub';
+type StoreMode = 'curated' | 'hub' | 'custom';
+
+const DEFAULT_CUSTOM_COMPOSE = `services:
+  custom-app:
+    image: nginx:alpine
+    container_name: custom-app
+    restart: unless-stopped
+    ports:
+      - "8088:80"
+    volumes:
+      - ./data:/usr/share/nginx/html
+`;
 
 function buildTemplateFromHub(result: DockerHubResult): AppCatalogTemplate {
   const defaults = inferImageDefaults(result.name, result.description);
@@ -81,6 +93,7 @@ export function AppStoreModal({
   catalog,
   installedApps,
   hostGpu,
+  defaultGpuForNewApps = true,
   onClose,
   onInstall,
 }: AppStoreModalProps) {
@@ -91,13 +104,20 @@ export function AppStoreModal({
   const [gpuOverrides, setGpuOverrides] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const item of catalog) {
-      initial[item.slug] = item.defaultGpuEnabled;
+      initial[item.slug] = defaultGpuForNewApps ? item.defaultGpuEnabled : false;
     }
     return initial;
   });
   const [customComposeBySlug, setCustomComposeBySlug] = useState<Record<string, string>>({});
   const [installingSlug, setInstallingSlug] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Custom YAML Tab state
+  const [customAppName, setCustomAppName] = useState('Custom Stack');
+  const [customAppSlug, setCustomAppSlug] = useState('custom-app');
+  const [customWebPort, setCustomWebPort] = useState(8088);
+  const [customGpuEnabled, setCustomGpuEnabled] = useState(defaultGpuForNewApps);
+  const [customRawYaml, setCustomRawYaml] = useState(DEFAULT_CUSTOM_COMPOSE);
 
   // Docker Hub search state
   const [hubQuery, setHubQuery] = useState('');
@@ -210,7 +230,7 @@ export function AppStoreModal({
     if (hubMeta) {
       setConfigureHubItem({
         result: hubMeta,
-        gpuEnabled: getGpuEnabledFor(template),
+        gpuEnabled: defaultGpuForNewApps ? getGpuEnabledFor(template) : false,
       });
       return;
     }
@@ -224,6 +244,48 @@ export function AppStoreModal({
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Installation failed.');
+    } finally {
+      setInstallingSlug(null);
+    }
+  };
+
+  const handleDeployCustomYaml = async (e: FormEvent) => {
+    e.preventDefault();
+    const slug = customAppSlug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'custom-stack';
+    const raw = customRawYaml.trim();
+    if (!raw || !raw.includes('services:')) {
+      setErrorMsg('Custom docker-compose.yml must include a valid "services:" definition.');
+      return;
+    }
+    setErrorMsg(null);
+    setInstallingSlug(slug);
+    try {
+      const imageMatch = raw.match(/image:\s*([^\s#]+)/);
+      const customTpl: AppCatalogTemplate = {
+        id: `custom-${slug}`,
+        slug,
+        name: customAppName.trim() || slug,
+        tagline: 'Custom Docker Compose Stack',
+        description: 'User-defined Docker Compose service stack.',
+        category: 'Utilities',
+        image: imageMatch ? imageMatch[1] : 'custom/compose',
+        webPort: Number(customWebPort) || 8088,
+        defaultGpuEnabled: customGpuEnabled,
+        gpuBenefit: 'Applies NVIDIA CUDA & /dev/dri GPU passthrough when enabled.',
+        ports: Number(customWebPort)
+          ? [{ hostPort: Number(customWebPort), containerPort: Number(customWebPort), protocol: 'tcp' }]
+          : [],
+        env: [],
+        composeYaml: raw,
+      };
+      await onInstall({
+        template: customTpl,
+        composeYaml: raw,
+        gpuEnabled: customGpuEnabled,
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Custom YAML deployment failed.');
     } finally {
       setInstallingSlug(null);
     }
@@ -314,6 +376,26 @@ export function AppStoreModal({
                 <Globe size={13} aria-hidden="true" />
                 <span>Docker Hub</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setStoreMode('custom')}
+                style={
+                  storeMode === 'custom'
+                    ? {
+                        backgroundColor: 'var(--md-primary-container)',
+                        color: 'var(--md-on-primary-container)',
+                      }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  storeMode === 'custom'
+                    ? ''
+                    : 'text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]'
+                }`}
+              >
+                <Code2 size={13} aria-hidden="true" />
+                <span>Custom YAML</span>
+              </button>
             </div>
 
             <button
@@ -374,7 +456,7 @@ export function AppStoreModal({
               />
             </div>
           </div>
-        ) : (
+        ) : storeMode === 'hub' ? (
           <div className="space-y-2.5 border-b border-[var(--md-outline-variant)] px-5 py-3 sm:px-6">
             <form
               onSubmit={handleHubSearchSubmit}
@@ -440,7 +522,7 @@ export function AppStoreModal({
               })}
             </div>
           </div>
-        )}
+        ) : null}
 
         {errorMsg && (
           <div className="border-b border-[#FFB4AB]/30 bg-[#3A2326] px-6 py-2.5 text-xs text-[#FFDAD6]">
@@ -448,7 +530,117 @@ export function AppStoreModal({
           </div>
         )}
 
-        {/* Two-Column Split: Catalog Cards + Live Compose Preview */}
+        {/* Main Body: Custom YAML Editor OR Two-Column Split */}
+        {storeMode === 'custom' ? (
+          <form onSubmit={handleDeployCustomYaml} className="flex flex-1 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]">
+                  App Display Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customAppName}
+                  onChange={(e) => setCustomAppName(e.target.value)}
+                  className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]">
+                  Stack Folder Slug
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customAppSlug}
+                  onChange={(e) => setCustomAppSlug(e.target.value)}
+                  className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]">
+                  Primary Web Port
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={customWebPort}
+                  onChange={(e) => setCustomWebPort(Number(e.target.value))}
+                  className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-4 py-3">
+              <div>
+                <span className="text-xs font-semibold text-[var(--md-on-surface)]">
+                  Inject Host GPU Passthrough
+                </span>
+                <p className="text-[11px] text-[var(--md-on-surface-variant)]">
+                  Automatically merges NVIDIA CUDA &amp; /dev/dri reservations into your pasted YAML before deploying.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={customGpuEnabled}
+                onClick={() => setCustomGpuEnabled((v) => !v)}
+                style={customGpuEnabled ? { backgroundColor: 'var(--md-primary)' } : undefined}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+                  customGpuEnabled ? '' : 'border border-[var(--md-outline-variant)] bg-[#282A30]'
+                }`}
+              >
+                <span
+                  style={customGpuEnabled ? { backgroundColor: 'var(--md-on-primary)' } : undefined}
+                  className={`inline-block h-5 w-5 rounded-full transition-transform ${
+                    customGpuEnabled ? 'translate-x-6' : 'translate-x-1 bg-[#8E9099]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex flex-1 flex-col">
+              <label
+                htmlFor="custom-compose-textarea"
+                className="mb-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]"
+              >
+                Raw docker-compose.yml
+              </label>
+              <textarea
+                id="custom-compose-textarea"
+                value={customRawYaml}
+                onChange={(e) => setCustomRawYaml(e.target.value)}
+                spellCheck={false}
+                rows={14}
+                className="min-h-[260px] w-full flex-1 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 font-mono text-xs leading-relaxed text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-9 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={installingSlug !== null}
+                style={{
+                  backgroundColor: 'var(--md-primary)',
+                  color: 'var(--md-on-primary)',
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full px-5 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+              >
+                <Download size={14} aria-hidden="true" />
+                <span>{installingSlug ? 'Deploying Stack...' : 'Deploy Custom Stack'}</span>
+              </button>
+            </div>
+          </form>
+        ) : (
         <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12">
           {/* Left: App Catalog Grid */}
           <div className="space-y-3 p-5 sm:p-6 lg:col-span-7 lg:overflow-y-auto">
@@ -733,6 +925,7 @@ export function AppStoreModal({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {configureHubItem && (

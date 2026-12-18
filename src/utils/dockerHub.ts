@@ -210,6 +210,8 @@ export function buildStructuredComposeYaml(params: {
   ports: PortMapping[];
   volumes: VolumeMapping[];
   env: EnvVarItem[];
+  command?: string;
+  networkMode?: 'bridge' | 'host';
 }): string {
   const safeSlug = sanitizeAppSlug(params.slug);
   const serviceConfig: Record<string, unknown> = {
@@ -218,14 +220,22 @@ export function buildStructuredComposeYaml(params: {
     restart: 'unless-stopped',
   };
 
-  const validPorts = params.ports
-    .filter((p) => Number(p.hostPort) > 0 && Number(p.containerPort) > 0)
-    .map((p) => {
-      const proto = p.protocol === 'udp' ? '/udp' : '';
-      return `${Number(p.hostPort)}:${Number(p.containerPort)}${proto}`;
-    });
-  if (validPorts.length > 0) {
-    serviceConfig.ports = validPorts;
+  if (params.networkMode === 'host') {
+    serviceConfig.network_mode = 'host';
+  } else {
+    const validPorts = params.ports
+      .filter((p) => Number(p.hostPort) > 0 && Number(p.containerPort) > 0)
+      .map((p) => {
+        const proto = p.protocol === 'udp' ? '/udp' : '';
+        return `${Number(p.hostPort)}:${Number(p.containerPort)}${proto}`;
+      });
+    if (validPorts.length > 0) {
+      serviceConfig.ports = validPorts;
+    }
+  }
+
+  if (params.command?.trim()) {
+    serviceConfig.command = params.command.trim();
   }
 
   const validVolumes = params.volumes

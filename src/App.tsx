@@ -6,31 +6,46 @@ import { BottomDock } from './components/BottomDock';
 import { ContainerDrawer } from './components/ContainerDrawer';
 import { FileExplorerModal } from './components/FileExplorerModal';
 import { PowerConfirmModal } from './components/PowerConfirmModal';
+import { SettingsTabKey, SystemSettingsModal } from './components/SystemSettingsModal';
+import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { TelemetryGrid } from './components/TelemetryGrid';
+import { TerminalModal } from './components/TerminalModal';
 import { TopStatusBar } from './components/TopStatusBar';
 import { WebUiPreviewModal } from './components/WebUiPreviewModal';
 import { INITIAL_MOCK_APPS, INITIAL_MOCK_STATS } from './data/appCatalog';
 import {
+  createAppBackup,
   fetchAppLogs,
   fetchAuthStatus,
   fetchInstalledApps,
+  fetchSystemSettings,
   fetchSystemStats,
+  fetchSystemVersion,
   getCatalogTemplates,
   installAppFromStore,
   IS_MOCK_MODE,
   loginAdmin,
   performAppAction,
+  saveAppOverride,
+  saveAppearanceAccent,
+  saveAppResourceLimits,
+  setAuthToken,
   setupAdminPassword,
   toggleAppGpu,
   triggerSystemAction,
+  updateAppContainer,
 } from './services/serverOsClient';
 import { applyMaterialAccent, MATERIAL_ACCENTS } from './theme/materialYou';
 import {
   AppCatalogTemplate,
+  AppOverride,
   AuthStatus,
   InstalledApp,
   MaterialAccentKey,
+  StreamProgressEvent,
+  SystemSettingsData,
   SystemStats,
+  SystemVersionInfo,
 } from './types/serverOs';
 
 const WALLPAPER_URL = '/src/assets/images/server_os_wallpaper_1797548770932.jpg';
@@ -63,10 +78,24 @@ export default function App() {
   const [filterMode, setFilterMode] = useState<AppFilterMode>('all');
   const [storeOpen, setStoreOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('general');
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [terminalState, setTerminalState] = useState<{
+    open: boolean;
+    mode: 'host' | 'container';
+    containerId?: string;
+    containerName?: string;
+  }>({ open: false, mode: 'host' });
+
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [powerAction, setPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
   const [webUiPreviewApp, setWebUiPreviewApp] = useState<InstalledApp | null>(null);
   const [wallpaperFailed, setWallpaperFailed] = useState(false);
+
+  const [versionInfo, setVersionInfo] = useState<SystemVersionInfo | null>(null);
+  const [defaultGpuForNewApps, setDefaultGpuForNewApps] = useState(true);
+  const [autoLockMinutes, setAutoLockMinutes] = useState(0);
 
   const catalog = getCatalogTemplates();
 
@@ -79,6 +108,28 @@ export default function App() {
     }
   }, [accentKey]);
 
+  const handleChangeAccent = useCallback((nextKey: MaterialAccentKey) => {
+    setAccentKey(nextKey);
+    saveAppearanceAccent(nextKey).catch(() => {});
+  }, []);
+
+  const checkUpdates = useCallback(async (repoOverride?: string) => {
+    try {
+      const info = await fetchSystemVersion(repoOverride);
+      setVersionInfo(info);
+    } catch {
+      // Ignore transient GitHub rate limit / network issues
+    }
+  }, []);
+
+  const applySettingsSnapshot = useCallback((s: SystemSettingsData) => {
+    if (s.general?.accentKey && s.general.accentKey in MATERIAL_ACCENTS) {
+      setAccentKey(s.general.accentKey);
+    }
+    setDefaultGpuForNewApps(Boolean(s.gpuDefaults?.defaultGpuForNewApps));
+    setAutoLockMinutes(Number(s.security?.autoLockMinutes) || 0);
+  }, []);
+
   const refreshWorkspace = useCallback(async () => {
     try {
       const [nextStats, nextApps] = await Promise.all([
@@ -88,6 +139,8 @@ export default function App() {
       setStats(nextStats);
       setApps(nextApps);
       setApiError(null);
+      fetchSystemSettings().then(applySettingsSnapshot).catch(() => {});
+      checkUpdates();
     } catch (err) {
       const status = (err as Error & { status?: number })?.status;
       if (status === 401) {
@@ -97,7 +150,7 @@ export default function App() {
         setApiError(err instanceof Error ? err.message : 'Unable to reach Server OS API.');
       }
     }
-  }, []);
+  }, [applySettingsSnapshot, checkUpdates]);
 
   // Bootstrap authentication & initial data
   useEffect(() => {
@@ -141,6 +194,45 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, [authStatus.authenticated]);
 
+  // Background GitHub auto-update check every 30 minutes
+  useEffect(() => {
+    if (!authStatus.authenticated && !IS_MOCK_MODE) return;
+    const intervalId = window.setInterval(() => {
+      checkUpdates();
+    }, 30 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [authStatus.authenticated, checkUpdates]);
+
+  // Auto-Lock Idle Timer
+  const handleLockSession = useCallback(() => {
+    setSettingsOpen(false);
+    if (!IS_MOCK_MODE) {
+      setAuthToken(null);
+      setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+    }
+    setAuthModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!autoLockMinutes || autoLockMinutes <= 0) return;
+    if (!authStatus.authenticated && !IS_MOCK_MODE) return;
+
+    let timerId: number;
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(handleLockSession, autoLockMinutes * 60 * 1000);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['mousemove', 'keydown', 'mousedown', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [autoLockMinutes, authStatus.authenticated, handleLockSession]);
+
   const selectedApp = apps.find((a) => a.id === selectedAppId) || null;
 
   const handleInstall = async (params: {
@@ -155,6 +247,31 @@ export default function App() {
   const handleToggleGpu = async (appId: string, gpuEnabled: boolean) => {
     const updated = await toggleAppGpu(appId, gpuEnabled);
     setApps(updated);
+  };
+
+  const handleSaveOverride = async (appId: string, override: AppOverride) => {
+    const updated = await saveAppOverride(appId, override);
+    setApps(updated);
+  };
+
+  const handleSaveResources = async (
+    appId: string,
+    limits: { memoryLimitMb: number | null; cpuLimit: number | null },
+  ) => {
+    const updated = await saveAppResourceLimits(appId, limits);
+    setApps(updated);
+  };
+
+  const handleUpdateContainer = async (
+    appId: string,
+    onProgress: (ev: StreamProgressEvent) => void,
+  ) => {
+    const updated = await updateAppContainer(appId, onProgress);
+    setApps(updated);
+  };
+
+  const handleBackupApp = async (slug: string) => {
+    await createAppBackup(slug);
   };
 
   const handleContainerAction = async (
@@ -194,6 +311,11 @@ export default function App() {
     }
   };
 
+  const openSettingsTab = (tab: SettingsTabKey) => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
+
   return (
     <div className="relative min-h-screen bg-[#121318] text-[var(--md-on-surface)]">
       {/* Subtle Wallpaper Tint + Material You Base Scrim */}
@@ -216,9 +338,12 @@ export default function App() {
           stats={stats}
           isMockMode={IS_MOCK_MODE}
           accentKey={accentKey}
-          onChangeAccent={setAccentKey}
+          versionInfo={versionInfo}
+          onChangeAccent={handleChangeAccent}
           onRequestPowerAction={(action) => setPowerAction(action)}
           onOpenAuth={() => setAuthModalOpen(true)}
+          onOpenSettings={() => openSettingsTab('general')}
+          onOpenUpdates={() => openSettingsTab('updates')}
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-8 px-4 pb-28 pt-6 sm:px-6">
@@ -267,6 +392,7 @@ export default function App() {
 
         <BottomDock
           activeFilter={filterMode}
+          updateAvailable={Boolean(versionInfo?.updateAvailable)}
           onResetWorkspace={() => {
             setSearchQuery('');
             setFilterMode('all');
@@ -274,10 +400,11 @@ export default function App() {
           onOpenStore={() => setStoreOpen(true)}
           onOpenFiles={() => setFilesOpen(true)}
           onOpenLogs={handleOpenLogsFromDock}
+          onOpenTerminal={() => setTerminalState({ open: true, mode: 'host' })}
           onToggleGpuFilter={() =>
             setFilterMode((prev) => (prev === 'gpu' ? 'all' : 'gpu'))
           }
-          onOpenAuth={() => setAuthModalOpen(true)}
+          onOpenSettings={() => openSettingsTab('general')}
         />
       </div>
 
@@ -287,6 +414,7 @@ export default function App() {
         catalog={catalog}
         installedApps={apps}
         hostGpu={stats.gpu}
+        defaultGpuForNewApps={defaultGpuForNewApps}
         onClose={() => setStoreOpen(false)}
         onInstall={handleInstall}
       />
@@ -304,6 +432,60 @@ export default function App() {
         onAction={handleContainerAction}
         onFetchLogs={handleFetchLogs}
         onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
+        onSaveOverride={handleSaveOverride}
+        onSaveResources={handleSaveResources}
+        onUpdateContainer={handleUpdateContainer}
+        onBackupApp={handleBackupApp}
+        onOpenContainerShell={(app) =>
+          setTerminalState({
+            open: true,
+            mode: 'container',
+            containerId: app.id,
+            containerName: app.name,
+          })
+        }
+      />
+
+      <SystemSettingsModal
+        isOpen={settingsOpen}
+        initialTab={settingsTab}
+        stats={stats}
+        apps={apps}
+        accentKey={accentKey}
+        versionInfo={versionInfo}
+        onChangeAccent={handleChangeAccent}
+        onClose={() => setSettingsOpen(false)}
+        onSettingsUpdated={applySettingsSnapshot}
+        onCheckUpdates={checkUpdates}
+        onStartSystemUpdate={() => {
+          setSettingsOpen(false);
+          setUpdateModalOpen(true);
+        }}
+        onRequestPowerAction={(action) => setPowerAction(action)}
+        onAppsNeedRefresh={async () => {
+          const next = await fetchInstalledApps();
+          setApps(next);
+        }}
+        onLockSession={handleLockSession}
+      />
+
+      <SystemUpdateModal
+        isOpen={updateModalOpen}
+        versionInfo={versionInfo}
+        onClose={() => setUpdateModalOpen(false)}
+        onCompleted={() => {
+          checkUpdates();
+        }}
+      />
+
+      <TerminalModal
+        isOpen={terminalState.open}
+        mode={terminalState.mode}
+        containerId={terminalState.containerId}
+        containerName={terminalState.containerName}
+        hostname={stats.hostname}
+        isMockMode={IS_MOCK_MODE}
+        onClose={() => setTerminalState((prev) => ({ ...prev, open: false }))}
       />
 
       <PowerConfirmModal

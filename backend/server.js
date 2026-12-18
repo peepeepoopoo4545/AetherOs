@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +10,7 @@ import dotenv from 'dotenv';
 import Docker from 'dockerode';
 import express from 'express';
 import si from 'systeminformation';
+import { WebSocketServer } from 'ws';
 import {
   applyGpuPassthrough,
   demuxDockerLogs,
@@ -27,19 +29,44 @@ import {
   validateSingleFileName,
 } from './pathGuard.js';
 import { normalizeDockerHubResult } from './hubHelper.js';
+import {
+  applyResourceLimitsToCompose,
+  normalizeGithubRepo,
+  parseAetherSmbShares,
+  parseDockerStatsOutput,
+  parseUfwStatusOutput,
+  removeAetherSmbShare,
+  resolveEffectiveWebUrl,
+  updateEnvFileContent,
+  upsertAetherSmbShare,
+  validateCustomLaunchUrl,
+  validateGithubBranch,
+  validateHostname,
+  validateSmbShareName,
+  validateTimezone,
+  validateUfwPortSpec,
+} from './systemGuard.js';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
+const ENV_PATH = path.join(ROOT_DIR, '.env');
 
-dotenv.config({ path: path.join(ROOT_DIR, '.env') });
+dotenv.config({ path: ENV_PATH });
 
 const PORT = Number(process.env.PORT) || 8080;
 const APPS_BASE_DIR = path.resolve(process.env.APPS_BASE_DIR || '/opt/server-os/apps');
+const DEFAULT_BACKUP_DIR = path.resolve(process.env.BACKUP_BASE_DIR || '/opt/server-os/backups');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const AUTH_HASH_FILE = path.resolve(ROOT_DIR, '.admin-hash');
-const SESSION_SECRET =
+const OVERRIDES_FILE = path.resolve(ROOT_DIR, 'app-overrides.json');
+const SETTINGS_FILE = path.resolve(ROOT_DIR, 'settings.json');
+const GIT_COMMIT_FILE = path.resolve(ROOT_DIR, '.git-commit');
+const SMB_CONF_PATH = '/etc/samba/smb.conf';
+const TUNNEL_CONTAINER_NAME = 'aetheros-cloudflared';
+
+let sessionSecret =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
     ? process.env.SESSION_SECRET
     : crypto.randomBytes(32).toString('hex');
@@ -62,6 +89,74 @@ try {
   claimedPasswordRecord = null;
 }
 
+// --- Persistent Settings & Overrides Helpers ---
+const DEFAULT_SETTINGS = {
+  accentKey: 'lavender',
+  autoLockMinutes: 0,
+  defaultGpuForNewApps: true,
+  backupDir: DEFAULT_BACKUP_DIR,
+  githubRepo: process.env.GITHUB_REPO || '',
+  githubBranch: process.env.GITHUB_BRANCH || 'main',
+};
+
+function loadJsonFile(filePath, fallback) {
+  try {
+    if (fs.existsSync(filePath)) {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore corrupt JSON and return fallback
+  }
+  return structuredClone(fallback);
+}
+
+function saveJsonFile(filePath, data) {
+  fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+}
+
+function getSettings() {
+  const stored = loadJsonFile(SETTINGS_FILE, {});
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored,
+  };
+}
+
+function updateSettings(patch) {
+  const next = { ...getSettings(), ...patch };
+  saveJsonFile(SETTINGS_FILE, next);
+  return next;
+}
+
+function getAppOverrides() {
+  return loadJsonFile(OVERRIDES_FILE, {});
+}
+
+function saveAppOverrides(overrides) {
+  saveJsonFile(OVERRIDES_FILE, overrides);
+}
+
+function persistEnvUpdates(updates) {
+  let existing = '';
+  try {
+    if (fs.existsSync(ENV_PATH)) {
+      existing = fs.readFileSync(ENV_PATH, 'utf8');
+    }
+  } catch {
+    existing = '';
+  }
+  const nextContent = updateEnvFileContent(existing, updates);
+  fs.writeFileSync(ENV_PATH, nextContent, { mode: 0o600 });
+  for (const [k, v] of Object.entries(updates)) {
+    process.env[k] = v;
+  }
+}
+
+// --- Auth Helpers ---
 function getConfiguredAdminPassword() {
   return (process.env.ADMIN_PASSWORD || '').trim();
 }
@@ -101,7 +196,7 @@ function signSessionToken() {
     nonce: crypto.randomBytes(8).toString('hex'),
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', sessionSecret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -109,7 +204,7 @@ function verifySessionToken(token) {
   if (typeof token !== 'string' || !token.includes('.')) return false;
   const [encoded, sig] = token.split('.');
   if (!encoded || !sig) return false;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', sessionSecret).update(encoded).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
@@ -298,9 +393,42 @@ function inferCategory(name, image) {
   const combined = `${name} ${image}`.toLowerCase();
   if (/jellyfin|plex|emby|immich|photoprism/.test(combined)) return 'Media';
   if (/localai|ollama|vllm|whisper|stable/.test(combined)) return 'AI & ML';
-  if (/nextcloud|owncloud|syncthing|minio/.test(combined)) return 'Cloud';
-  if (/adguard|pihole|traefik|nginx|wireguard/.test(combined)) return 'Network';
+  if (/nextcloud|owncloud|syncthing|minio|vaultwarden|filebrowser/.test(combined)) return 'Cloud';
+  if (/adguard|pihole|traefik|nginx|wireguard|cloudflared|uptime/.test(combined)) return 'Network';
   return 'Utilities';
+}
+
+async function readLocalCommitSha() {
+  try {
+    if (fs.existsSync(GIT_COMMIT_FILE)) {
+      const val = fs.readFileSync(GIT_COMMIT_FILE, 'utf8').trim();
+      if (val) return val;
+    }
+  } catch {
+    // Fallback to git rev-parse
+  }
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: ROOT_DIR,
+      timeout: 3000,
+    });
+    return stdout.trim();
+  } catch {
+    return '';
+  }
+}
+
+async function fetchLiveContainerStatsMap() {
+  try {
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['stats', '--no-stream', '--no-trunc', '--format', '{{.ID}}|{{.CPUPerc}}|{{.MemUsage}}'],
+      { timeout: 6000 },
+    );
+    return parseDockerStatsOutput(stdout);
+  } catch {
+    return new Map();
+  }
 }
 
 // --- Public Auth & Health Endpoints ---
@@ -430,8 +558,12 @@ app.get('/api/stats', requireAuth, async (req, res) => {
 // --- Protected Docker Apps Endpoints ---
 app.get('/api/apps', requireAuth, async (req, res) => {
   try {
-    const containers = await docker.listContainers({ all: true });
+    const [containers, statsMap] = await Promise.all([
+      docker.listContainers({ all: true }),
+      fetchLiveContainerStatsMap(),
+    ]);
     const reqHost = (req.headers.host || 'localhost').split(':')[0];
+    const overrides = getAppOverrides();
 
     const detailed = await Promise.all(
       containers.map(async (c) => {
@@ -475,7 +607,16 @@ app.get('/api/apps', requireAuth, async (req, res) => {
           }
         }
 
-        const primaryPort = ports[0]?.hostPort || null;
+        const appOverride = overrides[slug] || overrides[c.Id] || {};
+        const fallbackPort = ports[0]?.hostPort || null;
+        const resolvedLaunch = resolveEffectiveWebUrl({
+          host: reqHost,
+          protocol: appOverride.protocol === 'https' ? 'https' : 'http',
+          primaryPort: appOverride.primaryPort ?? null,
+          customUrl: appOverride.customUrl || '',
+          fallbackPort,
+        });
+
         const env = (inspect.Config?.Env || []).map((entry) => {
           const idx = entry.indexOf('=');
           const key = idx >= 0 ? entry.slice(0, idx) : entry;
@@ -501,6 +642,14 @@ app.get('/api/apps', requireAuth, async (req, res) => {
               ? 'restarting'
               : 'stopped';
 
+        const stat = statsMap.get(c.Id) || statsMap.get(c.Id.slice(0, 12));
+        const hostMemLimit = inspect.HostConfig?.Memory
+          ? Math.round(inspect.HostConfig.Memory / (1024 * 1024))
+          : null;
+        const hostCpuLimit = inspect.HostConfig?.NanoCpus
+          ? Math.round((inspect.HostConfig.NanoCpus / 1e9) * 100) / 100
+          : null;
+
         return {
           id: c.Id,
           slug,
@@ -511,11 +660,18 @@ app.get('/api/apps', requireAuth, async (req, res) => {
           status,
           gpuEnabled,
           gpuMode,
-          webPort: primaryPort,
-          webUrl: primaryPort ? `http://${reqHost}:${primaryPort}` : null,
+          webPort: resolvedLaunch.webPort,
+          webUrl: resolvedLaunch.webUrl,
+          override: {
+            protocol: appOverride.protocol === 'https' ? 'https' : 'http',
+            primaryPort: appOverride.primaryPort ?? null,
+            customUrl: appOverride.customUrl || '',
+          },
+          memoryLimitMb: hostMemLimit ?? appOverride.memoryLimitMb ?? null,
+          cpuLimit: hostCpuLimit ?? appOverride.cpuLimit ?? null,
           uptime: c.Status || status,
-          cpuPercent: 0,
-          memoryMb: 0,
+          cpuPercent: status === 'running' ? stat?.cpuPercent || 0 : 0,
+          memoryMb: status === 'running' ? stat?.memoryMb || 0 : 0,
           ports,
           env,
           composeYaml,
@@ -568,6 +724,165 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: `Installation failed: ${err.message}` });
+  }
+});
+
+app.post('/api/apps/:id/override', requireAuth, async (req, res) => {
+  try {
+    const id = validateContainerId(req.params.id);
+    const container = docker.getContainer(id);
+    const inspect = await container.inspect();
+    const rawName = (inspect.Name || id).replace(/^\//, '');
+    const slug = inspect.Config?.Labels?.['com.docker.compose.project'] || rawName;
+
+    const { protocol, primaryPort, customUrl } = req.body || {};
+    const safeProto = protocol === 'https' ? 'https' : 'http';
+    const safePort =
+      primaryPort === null || primaryPort === undefined || primaryPort === ''
+        ? null
+        : Number(primaryPort);
+    if (safePort !== null && (!Number.isInteger(safePort) || safePort < 1 || safePort > 65535)) {
+      return res.status(400).json({ error: 'primaryPort must be between 1 and 65535.' });
+    }
+    const safeCustomUrl = validateCustomLaunchUrl(typeof customUrl === 'string' ? customUrl : '');
+
+    const overrides = getAppOverrides();
+    overrides[slug] = {
+      ...(overrides[slug] || {}),
+      protocol: safeProto,
+      primaryPort: safePort,
+      customUrl: safeCustomUrl,
+    };
+    saveAppOverrides(overrides);
+
+    return res.json({ ok: true, slug, override: overrides[slug] });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/apps/:id/resources', requireAuth, async (req, res) => {
+  try {
+    const id = validateContainerId(req.params.id);
+    const { memoryLimitMb, cpuLimit } = req.body || {};
+
+    const cleanMem =
+      memoryLimitMb === null || memoryLimitMb === undefined || Number(memoryLimitMb) <= 0
+        ? null
+        : Math.round(Number(memoryLimitMb));
+    const cleanCpu =
+      cpuLimit === null || cpuLimit === undefined || Number(cpuLimit) <= 0
+        ? null
+        : Math.round(Number(cpuLimit) * 100) / 100;
+
+    if (cleanMem !== null && (cleanMem < 64 || cleanMem > 262144)) {
+      return res.status(400).json({ error: 'memoryLimitMb must be between 64 and 262144 MB.' });
+    }
+    if (cleanCpu !== null && (cleanCpu < 0.25 || cleanCpu > 128)) {
+      return res.status(400).json({ error: 'cpuLimit must be between 0.25 and 128 cores.' });
+    }
+
+    const container = docker.getContainer(id);
+    const inspect = await container.inspect();
+    const rawName = (inspect.Name || id).replace(/^\//, '');
+    const slug = inspect.Config?.Labels?.['com.docker.compose.project'] || rawName;
+
+    // Apply live limit via docker update
+    const updateArgs = ['update'];
+    if (cleanMem !== null) {
+      updateArgs.push('--memory', `${cleanMem}m`, '--memory-swap', '-1');
+    } else {
+      updateArgs.push('--memory', '0');
+    }
+    if (cleanCpu !== null) {
+      updateArgs.push('--cpus', String(cleanCpu));
+    } else {
+      updateArgs.push('--cpus', '0');
+    }
+    updateArgs.push(id);
+    await execFileAsync('docker', updateArgs, { timeout: 20000 });
+
+    // Persist in compose YAML if present
+    const composeDir = extractComposeDir(inspect);
+    const composePath = findComposeFile(composeDir);
+    let updatedYaml = '';
+    if (composePath) {
+      const existingYaml = fs.readFileSync(composePath, 'utf8');
+      const serviceName = inspect.Config?.Labels?.['com.docker.compose.service'];
+      updatedYaml = applyResourceLimitsToCompose(
+        existingYaml,
+        { memoryLimitMb: cleanMem, cpuLimit: cleanCpu },
+        serviceName,
+      );
+      fs.writeFileSync(composePath, updatedYaml, 'utf8');
+    }
+
+    const overrides = getAppOverrides();
+    overrides[slug] = {
+      ...(overrides[slug] || {}),
+      memoryLimitMb: cleanMem,
+      cpuLimit: cleanCpu,
+    };
+    saveAppOverrides(overrides);
+
+    return res.json({
+      ok: true,
+      memoryLimitMb: cleanMem,
+      cpuLimit: cleanCpu,
+      composeYaml: updatedYaml,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to apply resource limits: ${err.message}` });
+  }
+});
+
+app.post('/api/apps/:id/update', requireAuth, async (req, res) => {
+  try {
+    const id = validateContainerId(req.params.id);
+    const container = docker.getContainer(id);
+    const inspect = await container.inspect();
+    const composeDir = extractComposeDir(inspect);
+    const composePath = findComposeFile(composeDir);
+
+    if (!composeDir || !composePath) {
+      return res.status(400).json({
+        error: 'Container is not managed by an on-disk docker-compose.yml stack.',
+      });
+    }
+
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    res.setHeader('Cache-Control', 'no-cache');
+
+    const sendLine = (payload) => {
+      res.write(`${JSON.stringify(payload)}\n`);
+    };
+
+    sendLine({ step: 'pulling', message: `Pulling latest images for ${path.basename(composeDir)}...` });
+    const pullRes = await execFileAsync('docker', ['compose', '-f', composePath, 'pull'], {
+      cwd: composeDir,
+      timeout: 300000,
+    });
+    if (pullRes.stdout || pullRes.stderr) {
+      sendLine({ step: 'pulling', message: `${pullRes.stdout}\n${pullRes.stderr}`.trim() });
+    }
+
+    sendLine({ step: 'recreating', message: 'Recreating container with updated image...' });
+    const upRes = await execFileAsync('docker', ['compose', '-f', composePath, 'up', '-d'], {
+      cwd: composeDir,
+      timeout: 180000,
+    });
+    sendLine({
+      step: 'complete',
+      done: true,
+      message: `${upRes.stdout}\n${upRes.stderr}`.trim() || 'Container updated cleanly.',
+    });
+    return res.end();
+  } catch (err) {
+    if (!res.headersSent) {
+      return res.status(500).json({ error: `Container update failed: ${err.message}` });
+    }
+    res.write(`${JSON.stringify({ step: 'error', error: err.message, done: true })}\n`);
+    return res.end();
   }
 });
 
@@ -976,20 +1291,882 @@ app.get('/api/files/download', requireAuth, (req, res) => {
   }
 });
 
-// --- Protected Host Power Endpoints ---
+// --- Protected Samba (SMB) Network Shares ---
+app.get('/api/shares', requireAuth, async (_req, res) => {
+  try {
+    const [netIfaces] = await Promise.all([si.networkInterfaces()]);
+    const serverIp = getPrimaryIpAddress(netIfaces);
+
+    let installed = false;
+    try {
+      await execFileAsync('which', ['smbd'], { timeout: 2000 });
+      installed = true;
+    } catch {
+      installed = false;
+    }
+
+    let running = false;
+    if (installed) {
+      try {
+        const { stdout } = await execFileAsync('systemctl', ['is-active', 'smbd'], { timeout: 2000 });
+        running = stdout.trim() === 'active';
+      } catch {
+        running = false;
+      }
+    }
+
+    let shares = [];
+    if (fs.existsSync(SMB_CONF_PATH)) {
+      const smbConf = fs.readFileSync(SMB_CONF_PATH, 'utf8');
+      shares = parseAetherSmbShares(smbConf);
+    }
+
+    return res.json({ installed, running, serverIp, shares });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to inspect Samba shares: ${err.message}` });
+  }
+});
+
+app.post('/api/shares', requireAuth, async (req, res) => {
+  try {
+    const { shareName, folderPath, readOnly, guestOk, comment, smbPassword } = req.body || {};
+    const safeName = validateSmbShareName(shareName || '');
+    const safePath = normalizePosixPath(folderPath || '');
+    if (isCriticalSystemPath(safePath)) {
+      return res.status(403).json({ error: 'Cannot share a protected OS system path over SMB.' });
+    }
+    if (!fs.existsSync(safePath) || !fs.statSync(safePath).isDirectory()) {
+      return res.status(400).json({ error: 'Selected folder does not exist.' });
+    }
+
+    // Install samba if missing
+    let hasSmbd = false;
+    try {
+      await execFileAsync('which', ['smbd'], { timeout: 2000 });
+      hasSmbd = true;
+    } catch {
+      hasSmbd = false;
+    }
+    if (!hasSmbd) {
+      await execFileAsync('apt-get', ['update', '-y'], { timeout: 120000 });
+      await execFileAsync('apt-get', ['install', '-y', 'samba'], {
+        timeout: 180000,
+        env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' },
+      });
+    }
+
+    if (typeof smbPassword === 'string' && smbPassword.length >= 4) {
+      // Ensure dedicated non-login samba user exists, then update smbpasswd safely via stdin
+      try {
+        await execFileAsync('id', ['aether'], { timeout: 2000 });
+      } catch {
+        await execFileAsync('useradd', ['-M', '-s', '/usr/sbin/nologin', 'aether'], { timeout: 5000 });
+      }
+      await new Promise((resolve, reject) => {
+        const proc = spawn('smbpasswd', ['-s', '-a', 'aether']);
+        proc.on('error', reject);
+        proc.on('exit', (code) =>
+          code === 0 ? resolve() : reject(new Error(`smbpasswd exited with ${code}`)),
+        );
+        proc.stdin.write(`${smbPassword}\n${smbPassword}\n`);
+        proc.stdin.end();
+      });
+    }
+
+    const existingConf = fs.existsSync(SMB_CONF_PATH)
+      ? fs.readFileSync(SMB_CONF_PATH, 'utf8')
+      : '[global]\n   workgroup = WORKGROUP\n';
+
+    const nextConf = upsertAetherSmbShare(existingConf, {
+      name: safeName,
+      path: safePath,
+      readOnly: Boolean(readOnly),
+      guestOk: Boolean(guestOk),
+      comment: typeof comment === 'string' ? comment : `AetherOS share (${safeName})`,
+    });
+    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+
+    await execFileAsync('systemctl', ['enable', '--now', 'smbd'], { timeout: 10000 });
+    await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
+
+    const netIfaces = await si.networkInterfaces();
+    const serverIp = getPrimaryIpAddress(netIfaces);
+    return res.json({
+      ok: true,
+      uncPath: `\\\\${serverIp}\\${safeName}`,
+      shares: parseAetherSmbShares(nextConf),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to configure SMB share: ${err.message}` });
+  }
+});
+
+app.delete('/api/shares/:name', requireAuth, async (req, res) => {
+  try {
+    const safeName = validateSmbShareName(req.params.name);
+    if (!fs.existsSync(SMB_CONF_PATH)) {
+      return res.json({ ok: true, shares: [] });
+    }
+    const existingConf = fs.readFileSync(SMB_CONF_PATH, 'utf8');
+    const nextConf = removeAetherSmbShare(existingConf, safeName);
+    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    try {
+      await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
+    } catch {
+      // Ignore if smbd not active
+    }
+    return res.json({ ok: true, shares: parseAetherSmbShares(nextConf) });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// --- Protected App Backup & Restore Endpoints ---
+function resolveBackupDirectory() {
+  const settings = getSettings();
+  const safeDir = normalizePosixPath(settings.backupDir || DEFAULT_BACKUP_DIR);
+  if (isCriticalSystemPath(safeDir)) {
+    return DEFAULT_BACKUP_DIR;
+  }
+  return safeDir;
+}
+
+app.get('/api/backups', requireAuth, (_req, res) => {
+  try {
+    const backupDir = resolveBackupDirectory();
+    fs.mkdirSync(backupDir, { recursive: true });
+    const files = fs
+      .readdirSync(backupDir, { withFileTypes: true })
+      .filter((d) => d.isFile() && d.name.endsWith('.tar.gz'))
+      .map((d) => {
+        const fullPath = path.join(backupDir, d.name);
+        const stat = fs.statSync(fullPath);
+        const appSlug = d.name.replace(/-\d{8}-\d{6}\.tar\.gz$/, '').replace(/\.tar\.gz$/, '');
+        return {
+          filename: d.name,
+          appSlug,
+          sizeBytes: stat.size,
+          createdAt: stat.mtime.toISOString(),
+          path: fullPath,
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    return res.json({ backupDir, backups: files });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to list backups: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/backups', requireAuth, (req, res) => {
+  try {
+    const { backupDir } = req.body || {};
+    const safeDir = normalizePosixPath(backupDir || DEFAULT_BACKUP_DIR);
+    if (isCriticalSystemPath(safeDir)) {
+      return res.status(403).json({ error: 'Cannot set backup directory to a system path.' });
+    }
+    fs.mkdirSync(safeDir, { recursive: true });
+    updateSettings({ backupDir: safeDir });
+    return res.json({ ok: true, backupDir: safeDir });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/backups/create', requireAuth, async (req, res) => {
+  try {
+    const { slug } = req.body || {};
+    const safeSlug = sanitizeAppSlug(slug || '');
+    const appDir = resolveSafeAppDir(APPS_BASE_DIR, safeSlug);
+    if (!fs.existsSync(appDir)) {
+      return res.status(404).json({ error: `App data folder not found for "${safeSlug}".` });
+    }
+
+    const backupDir = resolveBackupDirectory();
+    fs.mkdirSync(backupDir, { recursive: true });
+    const now = new Date();
+    const stamp = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(
+      now.getUTCDate(),
+    ).padStart(2, '0')}-${String(now.getUTCHours()).padStart(2, '0')}${String(
+      now.getUTCMinutes(),
+    ).padStart(2, '0')}${String(now.getUTCSeconds()).padStart(2, '0')}`;
+    const filename = `${safeSlug}-${stamp}.tar.gz`;
+    const archivePath = path.join(backupDir, filename);
+
+    await execFileAsync('tar', ['-czf', archivePath, '-C', APPS_BASE_DIR, safeSlug], {
+      timeout: 300000,
+    });
+    const stat = fs.statSync(archivePath);
+
+    return res.json({
+      ok: true,
+      backup: {
+        filename,
+        appSlug: safeSlug,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+        path: archivePath,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Backup failed: ${err.message}` });
+  }
+});
+
+app.get('/api/backups/:filename/download', requireAuth, (req, res) => {
+  try {
+    const safeName = validateSingleFileName(req.params.filename);
+    if (!safeName.endsWith('.tar.gz')) {
+      return res.status(400).json({ error: 'Invalid backup archive extension.' });
+    }
+    const backupDir = resolveBackupDirectory();
+    const fullPath = path.resolve(backupDir, safeName);
+    if (!isPathStrictlyInside(fullPath, backupDir) || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: 'Backup archive not found.' });
+    }
+    return res.download(fullPath, safeName);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/backups/restore', requireAuth, async (req, res) => {
+  try {
+    const { filename } = req.body || {};
+    const safeName = validateSingleFileName(filename || '');
+    if (!safeName.endsWith('.tar.gz')) {
+      return res.status(400).json({ error: 'Invalid backup archive extension.' });
+    }
+    const backupDir = resolveBackupDirectory();
+    const fullPath = path.resolve(backupDir, safeName);
+    if (!isPathStrictlyInside(fullPath, backupDir) || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: 'Backup archive not found.' });
+    }
+
+    fs.mkdirSync(APPS_BASE_DIR, { recursive: true });
+    await execFileAsync('tar', ['-xzf', fullPath, '-C', APPS_BASE_DIR], { timeout: 300000 });
+
+    const appSlug = safeName.replace(/-\d{8}-\d{6}\.tar\.gz$/, '').replace(/\.tar\.gz$/, '');
+    const appDir = resolveSafeAppDir(APPS_BASE_DIR, appSlug);
+    const composePath = findComposeFile(appDir);
+    if (composePath) {
+      await execFileAsync('docker', ['compose', '-f', composePath, 'up', '-d'], {
+        cwd: appDir,
+        timeout: 180000,
+      });
+    }
+
+    return res.json({ ok: true, restoredApp: appSlug });
+  } catch (err) {
+    return res.status(500).json({ error: `Restore failed: ${err.message}` });
+  }
+});
+
+app.delete('/api/backups/:filename', requireAuth, (req, res) => {
+  try {
+    const safeName = validateSingleFileName(req.params.filename);
+    if (!safeName.endsWith('.tar.gz')) {
+      return res.status(400).json({ error: 'Invalid backup archive extension.' });
+    }
+    const backupDir = resolveBackupDirectory();
+    const fullPath = path.resolve(backupDir, safeName);
+    if (!isPathStrictlyInside(fullPath, backupDir) || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: 'Backup archive not found.' });
+    }
+    fs.unlinkSync(fullPath);
+    return res.json({ ok: true, deleted: safeName });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// --- Protected GitHub Version Check & One-Click Self-Updater ---
+app.get('/api/system/version', requireAuth, async (req, res) => {
+  try {
+    const settings = getSettings();
+    const rawRepo =
+      typeof req.query.repo === 'string' && req.query.repo.trim()
+        ? req.query.repo
+        : settings.githubRepo || process.env.GITHUB_REPO || '';
+    const repo = rawRepo ? normalizeGithubRepo(rawRepo) : '';
+    const branch = validateGithubBranch(settings.githubBranch || process.env.GITHUB_BRANCH || 'main');
+    const currentCommit = await readLocalCommitSha();
+
+    if (!repo) {
+      return res.json({
+        configured: false,
+        repo: '',
+        branch,
+        currentCommit,
+        latestCommit: currentCommit,
+        latestMessage: 'Set GITHUB_REPO (owner/repo) to enable automatic GitHub update checks.',
+        latestDate: '',
+        updateAvailable: false,
+      });
+    }
+
+    const apiUrl = `https://api.github.com/repos/${repo}/commits/${encodeURIComponent(branch)}`;
+    const response = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': 'AetherOS-Updater',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!response.ok) {
+      return res.status(502).json({
+        error: `GitHub API returned ${response.status} for ${repo} (${branch}).`,
+      });
+    }
+
+    const data = await response.json();
+    const latestCommit = typeof data.sha === 'string' ? data.sha : '';
+    const latestMessage = (data.commit?.message || '').split('\n')[0] || 'Latest commit';
+    const latestDate = data.commit?.committer?.date || data.commit?.author?.date || '';
+    const updateAvailable = Boolean(
+      latestCommit && (!currentCommit || currentCommit === 'initial' || currentCommit !== latestCommit),
+    );
+
+    return res.json({
+      configured: true,
+      repo,
+      branch,
+      currentCommit,
+      latestCommit,
+      latestMessage,
+      latestDate,
+      updateAvailable,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to check GitHub version: ${err.message}` });
+  }
+});
+
+app.post('/api/system/update', requireAuth, async (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson');
+  res.setHeader('Cache-Control', 'no-cache');
+
+  const emit = (step, message, extra = {}) => {
+    res.write(`${JSON.stringify({ step, message, ...extra })}\n`);
+  };
+
+  try {
+    const settings = getSettings();
+    const rawRepo = req.body?.repo || settings.githubRepo || process.env.GITHUB_REPO || '';
+    const repo = normalizeGithubRepo(rawRepo);
+    if (!repo) {
+      emit('error', 'GitHub repository (owner/repo) is not configured.', { done: true, error: true });
+      return res.end();
+    }
+    const branch = validateGithubBranch(req.body?.branch || settings.githubBranch || 'main');
+
+    emit('pulling', 'Pulling latest changes from GitHub...');
+    let newCommit = '';
+
+    // Check remote SHA before/after
+    const metaResp = await fetch(
+      `https://api.github.com/repos/${repo}/commits/${encodeURIComponent(branch)}`,
+      {
+        headers: { 'User-Agent': 'AetherOS-Updater', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (metaResp.ok) {
+      const meta = await metaResp.json();
+      newCommit = typeof meta.sha === 'string' ? meta.sha : '';
+    }
+
+    if (fs.existsSync(path.join(ROOT_DIR, '.git'))) {
+      await execFileAsync('git', ['pull', 'origin', branch], { cwd: ROOT_DIR, timeout: 120000 });
+      if (!newCommit) {
+        newCommit = await readLocalCommitSha();
+      }
+    } else {
+      const archiveUrl = `https://github.com/${repo}/archive/refs/heads/${encodeURIComponent(branch)}.tar.gz`;
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aetheros-update-'));
+      try {
+        const tarPath = path.join(tmpDir, 'source.tar.gz');
+        const extractDir = path.join(tmpDir, 'extracted');
+        fs.mkdirSync(extractDir, { recursive: true });
+
+        const resp = await fetch(archiveUrl, {
+          headers: { 'User-Agent': 'AetherOS-Updater' },
+          signal: AbortSignal.timeout(60000),
+        });
+        if (!resp.ok) {
+          throw new Error(`Failed to download GitHub archive (${resp.status}).`);
+        }
+        const buf = Buffer.from(await resp.arrayBuffer());
+        fs.writeFileSync(tarPath, buf);
+        await execFileAsync('tar', ['-xzf', tarPath, '-C', extractDir, '--strip-components=1'], {
+          timeout: 60000,
+        });
+
+        await execFileAsync(
+          'rsync',
+          [
+            '-a',
+            '--delete',
+            '--exclude',
+            '.env',
+            '--exclude',
+            '.admin-hash',
+            '--exclude',
+            '.git-commit',
+            '--exclude',
+            'apps',
+            '--exclude',
+            'backups',
+            '--exclude',
+            'app-overrides.json',
+            '--exclude',
+            'settings.json',
+            '--exclude',
+            'node_modules',
+            '--exclude',
+            'backend/node_modules',
+            '--exclude',
+            'dist',
+            `${extractDir}/`,
+            `${ROOT_DIR}/`,
+          ],
+          { timeout: 60000 },
+        );
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
+
+    emit('installing', 'Installing dependencies...');
+    await execFileAsync('npm', ['install', '--legacy-peer-deps'], {
+      cwd: ROOT_DIR,
+      timeout: 300000,
+    });
+    if (fs.existsSync(path.join(ROOT_DIR, 'backend/package.json'))) {
+      await execFileAsync(
+        'npm',
+        ['install', '--prefix', path.join(ROOT_DIR, 'backend'), '--omit=dev'],
+        { cwd: ROOT_DIR, timeout: 300000 },
+      );
+    }
+
+    emit('building', 'Rebuilding UI...');
+    await execFileAsync('npm', ['run', 'build'], {
+      cwd: ROOT_DIR,
+      env: { ...process.env, VITE_MOCK_MODE: 'false' },
+      timeout: 180000,
+    });
+
+    if (newCommit) {
+      fs.writeFileSync(GIT_COMMIT_FILE, `${newCommit}\n`, 'utf8');
+    }
+
+    emit('restarting', 'Restarting AetherOS...', { done: true, newCommit });
+    res.end();
+
+    setTimeout(() => {
+      execFile('systemctl', ['restart', 'server-os'], (err) => {
+        if (err) {
+          console.error('Failed to restart systemd service:', err.message);
+        }
+      });
+    }, 600);
+    return undefined;
+  } catch (err) {
+    emit('error', `Update failed: ${err.message}`, { done: true, error: true });
+    return res.end();
+  }
+});
+
+// --- Protected System Settings Endpoints ---
+app.get('/api/settings', requireAuth, async (_req, res) => {
+  try {
+    const settings = getSettings();
+    let timezone = 'UTC';
+    try {
+      const { stdout } = await execFileAsync('timedatectl', ['show', '--property=Timezone', '--value'], {
+        timeout: 2000,
+      });
+      if (stdout.trim()) timezone = stdout.trim();
+    } catch {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    }
+
+    let timezones = [
+      'UTC',
+      'America/New_York',
+      'America/Chicago',
+      'America/Denver',
+      'America/Los_Angeles',
+      'Europe/London',
+      'Europe/Berlin',
+      'Europe/Paris',
+      'Asia/Tokyo',
+      'Asia/Singapore',
+      'Australia/Sydney',
+    ];
+    try {
+      const { stdout } = await execFileAsync('timedatectl', ['list-timezones'], { timeout: 3000 });
+      const list = stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (list.length > 0) timezones = list;
+    } catch {
+      // Use curated fallback list
+    }
+
+    return res.json({
+      general: {
+        hostname: os.hostname(),
+        timezone,
+        port: PORT,
+        accentKey: settings.accentKey,
+        timezones,
+      },
+      security: {
+        autoLockMinutes: Number(settings.autoLockMinutes) || 0,
+        requiresAuth: true,
+      },
+      gpuDefaults: {
+        defaultGpuForNewApps: Boolean(settings.defaultGpuForNewApps),
+      },
+      updates: {
+        githubRepo: settings.githubRepo || '',
+        githubBranch: settings.githubBranch || 'main',
+      },
+      backups: {
+        backupDir: settings.backupDir || DEFAULT_BACKUP_DIR,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to load settings: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/general', requireAuth, async (req, res) => {
+  try {
+    const { hostname, timezone, port, accentKey } = req.body || {};
+    let requiresRestart = false;
+
+    if (typeof hostname === 'string' && hostname.trim() && hostname.trim() !== os.hostname()) {
+      const safeHost = validateHostname(hostname);
+      await execFileAsync('hostnamectl', ['set-hostname', safeHost], { timeout: 5000 });
+    }
+
+    if (typeof timezone === 'string' && timezone.trim()) {
+      const safeTz = validateTimezone(timezone);
+      try {
+        await execFileAsync('timedatectl', ['set-timezone', safeTz], { timeout: 5000 });
+      } catch {
+        // Ignore if timedatectl unavailable in container
+      }
+    }
+
+    if (port !== undefined && port !== null && Number(port) !== PORT) {
+      const parsedPort = Number(port);
+      if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        return res.status(400).json({ error: 'PORT must be between 1 and 65535.' });
+      }
+      persistEnvUpdates({ PORT: String(parsedPort) });
+      requiresRestart = true;
+    }
+
+    if (typeof accentKey === 'string' && ['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)) {
+      updateSettings({ accentKey });
+    }
+
+    return res.json({
+      ok: true,
+      hostname: os.hostname(),
+      port: Number(process.env.PORT) || PORT,
+      requiresRestart,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/settings/appearance', requireAuth, (req, res) => {
+  const { accentKey } = req.body || {};
+  if (!['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)) {
+    return res.status(400).json({ error: 'Invalid accent preset.' });
+  }
+  const next = updateSettings({ accentKey });
+  return res.json({ ok: true, accentKey: next.accentKey });
+});
+
+app.post('/api/settings/password', requireAuth, (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (hasAnyAdminCredential() && !verifyPassword(currentPassword || '')) {
+      return res.status(401).json({ error: 'Current admin password is incorrect.' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+    }
+
+    const nextSecret = crypto.randomBytes(32).toString('hex');
+    sessionSecret = nextSecret;
+    persistEnvUpdates({
+      ADMIN_PASSWORD: newPassword,
+      SESSION_SECRET: nextSecret,
+    });
+    if (fs.existsSync(AUTH_HASH_FILE)) {
+      try {
+        fs.unlinkSync(AUTH_HASH_FILE);
+      } catch {
+        // Ignore
+      }
+    }
+    claimedPasswordRecord = null;
+    const freshToken = signSessionToken();
+
+    return res.json({
+      ok: true,
+      token: freshToken,
+      message: 'Admin password updated and all older sessions invalidated.',
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to update password: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/security', requireAuth, (req, res) => {
+  const mins = Number(req.body?.autoLockMinutes);
+  if (!Number.isFinite(mins) || mins < 0 || mins > 1440) {
+    return res.status(400).json({ error: 'autoLockMinutes must be between 0 and 1440.' });
+  }
+  const next = updateSettings({ autoLockMinutes: Math.round(mins) });
+  return res.json({ ok: true, autoLockMinutes: next.autoLockMinutes });
+});
+
+app.post('/api/settings/gpu', requireAuth, (req, res) => {
+  const enabled = Boolean(req.body?.defaultGpuForNewApps);
+  const next = updateSettings({ defaultGpuForNewApps: enabled });
+  return res.json({ ok: true, defaultGpuForNewApps: next.defaultGpuForNewApps });
+});
+
+app.post('/api/settings/updates', requireAuth, (req, res) => {
+  try {
+    const repo = req.body?.githubRepo ? normalizeGithubRepo(req.body.githubRepo) : '';
+    const branch = validateGithubBranch(req.body?.githubBranch || 'main');
+    persistEnvUpdates({ GITHUB_REPO: repo, GITHUB_BRANCH: branch });
+    const next = updateSettings({ githubRepo: repo, githubBranch: branch });
+    return res.json({ ok: true, githubRepo: next.githubRepo, githubBranch: next.githubBranch });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/settings/network', requireAuth, async (_req, res) => {
+  try {
+    const interfacesRaw = await si.networkInterfaces();
+    const interfaces = (interfacesRaw || [])
+      .filter((i) => !i.internal)
+      .map((i) => ({
+        iface: i.iface,
+        ip4: i.ip4 || '',
+        ip6: i.ip6 || '',
+        mac: i.mac || '',
+        speed: i.speed || 0,
+        operstate: i.operstate || 'unknown',
+      }));
+
+    let dnsServers = [];
+    try {
+      if (fs.existsSync('/etc/resolv.conf')) {
+        const resolv = fs.readFileSync('/etc/resolv.conf', 'utf8');
+        dnsServers = resolv
+          .split(/\r?\n/)
+          .map((l) => l.trim().match(/^nameserver\s+([^\s#]+)/i)?.[1])
+          .filter(Boolean);
+      }
+    } catch {
+      dnsServers = [];
+    }
+
+    let ufw = { available: false, active: false, rules: [] };
+    try {
+      const { stdout } = await execFileAsync('ufw', ['status', 'numbered'], { timeout: 4000 });
+      const parsed = parseUfwStatusOutput(stdout);
+      ufw = { available: true, ...parsed };
+    } catch {
+      ufw = { available: false, active: false, rules: [] };
+    }
+
+    return res.json({ interfaces, dnsServers, ufw });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to query network configuration: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/ufw', requireAuth, async (req, res) => {
+  try {
+    const { action, portSpec, ruleNum } = req.body || {};
+    if (action === 'enable') {
+      await execFileAsync('ufw', ['--force', 'enable'], { timeout: 10000 });
+    } else if (action === 'disable') {
+      await execFileAsync('ufw', ['disable'], { timeout: 10000 });
+    } else if (action === 'allow') {
+      const safeSpec = validateUfwPortSpec(portSpec || '');
+      await execFileAsync('ufw', ['allow', safeSpec], { timeout: 10000 });
+    } else if (action === 'delete') {
+      const num = Number(ruleNum);
+      if (!Number.isInteger(num) || num < 1 || num > 10000) {
+        return res.status(400).json({ error: 'Invalid UFW rule number.' });
+      }
+      await execFileAsync('ufw', ['--force', 'delete', String(num)], { timeout: 10000 });
+    } else {
+      return res.status(400).json({ error: 'Unsupported UFW action.' });
+    }
+
+    const { stdout } = await execFileAsync('ufw', ['status', 'numbered'], { timeout: 4000 });
+    return res.json({ ok: true, ufw: { available: true, ...parseUfwStatusOutput(stdout) } });
+  } catch (err) {
+    return res.status(500).json({ error: `UFW command failed: ${err.message}` });
+  }
+});
+
+// --- Protected Cloudflare Tunnel Manager ---
+app.get('/api/settings/tunnel', requireAuth, async (_req, res) => {
+  try {
+    const container = docker.getContainer(TUNNEL_CONTAINER_NAME);
+    let inspect;
+    try {
+      inspect = await container.inspect();
+    } catch {
+      return res.json({
+        status: 'disconnected',
+        containerId: '',
+        uptime: '',
+        logs: [],
+      });
+    }
+
+    let logs = [];
+    try {
+      const raw = await container.logs({ stdout: true, stderr: true, tail: 50, timestamps: true });
+      logs = demuxDockerLogs(raw);
+    } catch {
+      logs = [];
+    }
+
+    const isRunning = inspect.State?.Running === true;
+    return res.json({
+      status: isRunning ? 'connected' : 'disconnected',
+      containerId: inspect.Id || '',
+      uptime: isRunning ? `Started ${inspect.State?.StartedAt || ''}` : inspect.State?.Status || 'Stopped',
+      logs,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Tunnel inspection failed: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/tunnel/connect', requireAuth, async (req, res) => {
+  try {
+    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!rawToken || /\s/.test(rawToken) || rawToken.length < 16) {
+      return res.status(400).json({ error: 'Valid Cloudflare Tunnel token is required.' });
+    }
+
+    // Remove existing container if present
+    try {
+      const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
+      await existing.remove({ force: true });
+    } catch {
+      // Container did not exist
+    }
+
+    // Ensure cloudflare/cloudflared:latest image exists locally
+    try {
+      await docker.getImage('cloudflare/cloudflared:latest').inspect();
+    } catch {
+      await new Promise((resolve, reject) => {
+        docker.pull('cloudflare/cloudflared:latest', (err, stream) => {
+          if (err) return reject(err);
+          docker.modem.followProgress(stream, (pullErr) => (pullErr ? reject(pullErr) : resolve()));
+        });
+      });
+    }
+
+    const created = await docker.createContainer({
+      name: TUNNEL_CONTAINER_NAME,
+      Image: 'cloudflare/cloudflared:latest',
+      Cmd: ['tunnel', '--no-autoupdate', 'run', '--token', rawToken],
+      HostConfig: {
+        NetworkMode: 'host',
+        RestartPolicy: { Name: 'unless-stopped' },
+      },
+    });
+    await created.start();
+
+    return res.json({
+      ok: true,
+      status: 'connected',
+      containerId: created.id,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Cloudflare Tunnel setup failed: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/tunnel/disconnect', requireAuth, async (_req, res) => {
+  try {
+    try {
+      const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
+      await existing.remove({ force: true });
+    } catch {
+      // Already absent
+    }
+    return res.json({ ok: true, status: 'disconnected' });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to disconnect tunnel: ${err.message}` });
+  }
+});
+
+app.post('/api/system/docker-prune', requireAuth, async (_req, res) => {
+  try {
+    const { stdout, stderr } = await execFileAsync('docker', ['system', 'prune', '-f'], {
+      timeout: 120000,
+    });
+    const output = `${stdout}\n${stderr}`.trim();
+    const match = output.match(/Total reclaimed space:\s*(.+)$/im);
+    return res.json({
+      ok: true,
+      reclaimed: match ? match[1].trim() : 'Completed',
+      output,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Docker prune failed: ${err.message}` });
+  }
+});
+
+// --- Protected Host Power & Service Restart Endpoints ---
 app.post('/api/system/:action', requireAuth, (req, res) => {
   const action = req.params.action;
-  if (action !== 'reboot' && action !== 'shutdown') {
+  if (action !== 'reboot' && action !== 'shutdown' && action !== 'restart-service') {
     return res.status(400).json({ error: 'Unsupported system action.' });
   }
 
-  res.json({ ok: true, action, message: `System ${action} scheduled.` });
+  res.json({
+    ok: true,
+    action,
+    message:
+      action === 'restart-service'
+        ? 'AetherOS service restart scheduled.'
+        : `System ${action} scheduled.`,
+  });
 
   setTimeout(() => {
-    const cmdArg = action === 'reboot' ? 'reboot' : 'poweroff';
-    execFile('systemctl', [cmdArg], (err) => {
+    const args =
+      action === 'reboot'
+        ? ['reboot']
+        : action === 'shutdown'
+          ? ['poweroff']
+          : ['restart', 'server-os'];
+    execFile('systemctl', args, (err) => {
       if (err) {
-        console.error(`Failed to execute systemctl ${cmdArg}:`, err.message);
+        console.error(`Failed to execute systemctl ${args.join(' ')}:`, err.message);
       }
     });
   }, 800);
@@ -1004,7 +2181,150 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
-app.listen(PORT, '0.0.0.0', () => {
+// --- HTTP Server & Authenticated WebSocket Interactive Terminal ---
+const server = http.createServer(app);
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (request, socket, head) => {
+  const urlObj = new URL(request.url || '/', 'http://localhost');
+  if (urlObj.pathname !== '/api/terminal') {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(request, socket, head, (ws) => {
+    wss.emit('connection', ws);
+  });
+});
+
+wss.on('connection', (ws) => {
+  let authenticated = false;
+  let termHandle = null;
+  let isPty = false;
+
+  const authTimeout = setTimeout(() => {
+    if (!authenticated && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Terminal authentication timed out.' }));
+      ws.close();
+    }
+  }, 5000);
+
+  const cleanup = () => {
+    clearTimeout(authTimeout);
+    if (termHandle) {
+      try {
+        termHandle.kill();
+      } catch {
+        // Ignore already exited shell
+      }
+      termHandle = null;
+    }
+  };
+
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+
+    if (!authenticated) {
+      if (msg?.type !== 'auth' || !verifySessionToken(msg.token)) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized terminal session.' }));
+        ws.close();
+        return;
+      }
+      clearTimeout(authTimeout);
+      authenticated = true;
+
+      const mode = msg.mode === 'container' ? 'container' : 'host';
+      const cols = Math.min(300, Math.max(20, Number(msg.cols) || 96));
+      const rows = Math.min(120, Math.max(10, Number(msg.rows) || 28));
+
+      let cmd = process.env.SHELL || '/bin/bash';
+      let args = ['-l'];
+      if (mode === 'container') {
+        try {
+          const safeId = validateContainerId(msg.containerId || '');
+          cmd = 'docker';
+          args = ['exec', '-it', safeId, '/bin/sh', '-c', 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'];
+        } catch (err) {
+          ws.send(JSON.stringify({ type: 'error', message: err.message }));
+          ws.close();
+          return;
+        }
+      }
+
+      try {
+        const ptyMod = await import('node-pty');
+        const pty = ptyMod.default || ptyMod;
+        termHandle = pty.spawn(cmd, args, {
+          name: 'xterm-256color',
+          cols,
+          rows,
+          cwd: ROOT_DIR,
+          env: { ...process.env, TERM: 'xterm-256color' },
+        });
+        isPty = true;
+        termHandle.onData((data) => {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'output', data }));
+          }
+        });
+        termHandle.onExit(() => {
+          if (ws.readyState === ws.OPEN) {
+            ws.close();
+          }
+        });
+      } catch {
+        // Fallback if node-pty native addon is unavailable
+        const child = spawn(cmd, mode === 'container' ? args : ['-i'], {
+          cwd: ROOT_DIR,
+          env: { ...process.env, TERM: 'xterm-256color' },
+        });
+        termHandle = child;
+        isPty = false;
+        child.stdout.on('data', (d) => {
+          if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'output', data: d.toString('utf8') }));
+        });
+        child.stderr.on('data', (d) => {
+          if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'output', data: d.toString('utf8') }));
+        });
+        child.on('exit', () => {
+          if (ws.readyState === ws.OPEN) ws.close();
+        });
+      }
+
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({ type: 'ready', mode }));
+      }
+      return;
+    }
+
+    if (!termHandle) return;
+    if (msg?.type === 'input' && typeof msg.data === 'string') {
+      if (isPty) {
+        termHandle.write(msg.data);
+      } else {
+        termHandle.stdin.write(msg.data);
+      }
+    } else if (msg?.type === 'resize' && isPty) {
+      const cols = Math.min(300, Math.max(20, Number(msg.cols) || 96));
+      const rows = Math.min(120, Math.max(10, Number(msg.rows) || 28));
+      try {
+        termHandle.resize(cols, rows);
+      } catch {
+        // Ignore resize race on closing PTY
+      }
+    }
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
   fs.mkdirSync(APPS_BASE_DIR, { recursive: true });
+  fs.mkdirSync(DEFAULT_BACKUP_DIR, { recursive: true });
   console.log(`AetherOS Server listening on http://0.0.0.0:${PORT}`);
 });

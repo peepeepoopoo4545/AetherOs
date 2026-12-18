@@ -20,7 +20,7 @@ fi
 echo "==> [1/6] Installing prerequisite system packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync
+apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync build-essential python3
 
 # ------------------------------------------------------------------------------
 # 1. Install Node.js v22 LTS via NodeSource if missing or < v22
@@ -99,7 +99,8 @@ fi
 # 4. Deploy Project to /opt/server-os, Install Dependencies, & Build React UI
 # ------------------------------------------------------------------------------
 echo "==> [5/6] Copying project to ${INSTALL_DIR} and building frontend..."
-mkdir -p "${INSTALL_DIR}" "${APPS_DIR}"
+BACKUP_DIR="${INSTALL_DIR}/backups"
+mkdir -p "${INSTALL_DIR}" "${APPS_DIR}" "${BACKUP_DIR}"
 
 rsync -a --delete \
   --exclude node_modules \
@@ -108,10 +109,25 @@ rsync -a --delete \
   --exclude .git \
   --exclude .playwright-cli \
   --exclude .env \
+  --exclude app-overrides.json \
+  --exclude settings.json \
+  --exclude backups \
   "${SOURCE_DIR}/" "${INSTALL_DIR}/"
 
+# Record initial commit SHA and origin repo slug for GitHub auto-update checks
+INITIAL_COMMIT="initial"
+DETECTED_GITHUB_REPO=""
+if command -v git >/dev/null 2>&1 && [[ -d "${SOURCE_DIR}/.git" ]]; then
+  INITIAL_COMMIT="$(git -C "${SOURCE_DIR}" rev-parse HEAD 2>/dev/null || echo 'initial')"
+  ORIGIN_URL="$(git -C "${SOURCE_DIR}" remote get-url origin 2>/dev/null || echo '')"
+  if [[ "${ORIGIN_URL}" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
+    DETECTED_GITHUB_REPO="${BASH_REMATCH[1]}"
+  fi
+fi
+echo "${INITIAL_COMMIT}" > "${INSTALL_DIR}/.git-commit"
+
 cd "${INSTALL_DIR}"
-npm install
+npm install --legacy-peer-deps
 if [[ -f "${INSTALL_DIR}/backend/package.json" ]]; then
   npm install --prefix "${INSTALL_DIR}/backend" --omit=dev
 fi
@@ -129,8 +145,11 @@ else
 PORT=8080
 VITE_MOCK_MODE=false
 APPS_BASE_DIR=${APPS_DIR}
+BACKUP_BASE_DIR=${BACKUP_DIR}
 ADMIN_PASSWORD=${ADMIN_PASSWORD}
 SESSION_SECRET=${SESSION_SECRET}
+GITHUB_REPO=${DETECTED_GITHUB_REPO}
+GITHUB_BRANCH=main
 EOF
   chmod 600 "${ENV_FILE}"
 fi

@@ -45,6 +45,8 @@ export function ConfigureInstallModal({
   const [ports, setPorts] = useState<PortMapping[]>(defaults.ports);
   const [volumes, setVolumes] = useState<VolumeMapping[]>(defaults.volumes);
   const [envVars, setEnvVars] = useState<EnvVarItem[]>(defaults.env);
+  const [command, setCommand] = useState('');
+  const [networkMode, setNetworkMode] = useState<'bridge' | 'host'>('bridge');
   const [gpuEnabled, setGpuEnabled] = useState(
     initialGpuEnabled ?? defaults.defaultGpuEnabled,
   );
@@ -64,12 +66,14 @@ export function ConfigureInstallModal({
       ports,
       volumes,
       env: envVars,
+      command: command.trim() || undefined,
+      networkMode,
     });
     return applyGpuPassthrough(baseYaml, gpuEnabled, {
       hasNvidia: hostGpu.hasNvidia || !hostGpu.hasDri,
       hasDri: hostGpu.hasDri,
     });
-  }, [safeSlug, image, result.name, ports, volumes, envVars, gpuEnabled, hostGpu]);
+  }, [safeSlug, image, result.name, ports, volumes, envVars, command, networkMode, gpuEnabled, hostGpu]);
 
   const handleAddPort = () => {
     setPorts((prev) => [...prev, { hostPort: 8080, containerPort: 80, protocol: 'tcp' }]);
@@ -254,6 +258,41 @@ export function ConfigureInstallModal({
                 className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="cfg-command"
+                className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]"
+              >
+                Startup Command (optional)
+              </label>
+              <input
+                id="cfg-command"
+                type="text"
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                placeholder="e.g., tunnel --no-autoupdate run --token ..."
+                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-network-mode"
+                className="mb-1.5 block text-xs font-medium text-[var(--md-on-surface-variant)]"
+              >
+                Network Mode
+              </label>
+              <select
+                id="cfg-network-mode"
+                value={networkMode}
+                onChange={(e) => setNetworkMode(e.target.value === 'host' ? 'host' : 'bridge')}
+                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+              >
+                <option value="bridge">Bridge (Mapped Ports)</option>
+                <option value="host">Host Network</option>
+              </select>
+            </div>
           </div>
 
           {/* GPU Acceleration Switch */}
@@ -320,7 +359,11 @@ export function ConfigureInstallModal({
               </button>
             </div>
 
-            {ports.length === 0 ? (
+            {networkMode === 'host' ? (
+              <p className="rounded-xl bg-[#1E1F25] px-3 py-2 text-xs text-[#C4C6D0]">
+                Using <span className="font-mono text-[#E4E2E6]">network_mode: host</span> — container shares the host IP and ports directly, so port mappings are omitted.
+              </p>
+            ) : ports.length === 0 ? (
               <p className="text-xs text-[var(--md-on-surface-variant)]">No published ports configured.</p>
             ) : (
               <div className="space-y-2">

@@ -67,6 +67,12 @@ export interface EnvVarItem {
   sensitive?: boolean;
 }
 
+export interface AppOverride {
+  protocol: 'http' | 'https';
+  primaryPort: number | null;
+  customUrl: string;
+}
+
 export interface InstalledApp {
   id: string;
   slug: string;
@@ -87,6 +93,9 @@ export interface InstalledApp {
   composeYaml: string;
   composePath: string;
   logs: string[];
+  override?: AppOverride;
+  memoryLimitMb?: number | null;
+  cpuLimit?: number | null;
 }
 
 export interface AppCatalogTemplate {
@@ -161,4 +170,103 @@ export interface AuthStatus {
   requiresAuth: boolean;
   requiresSetup: boolean;
   authenticated: boolean;
+}
+
+export interface SystemVersionInfo {
+  configured: boolean;
+  repo: string;
+  branch: string;
+  currentCommit: string;
+  latestCommit: string;
+  latestMessage: string;
+  latestDate: string;
+  updateAvailable: boolean;
+}
+
+export interface StreamProgressEvent {
+  step: string;
+  message: string;
+  done?: boolean;
+  error?: boolean;
+  newCommit?: string;
+}
+
+export interface SystemSettingsData {
+  general: {
+    hostname: string;
+    timezone: string;
+    port: number;
+    accentKey: MaterialAccentKey;
+    timezones: string[];
+  };
+  security: {
+    autoLockMinutes: number;
+    requiresAuth: boolean;
+  };
+  gpuDefaults: {
+    defaultGpuForNewApps: boolean;
+  };
+  updates: {
+    githubRepo: string;
+    githubBranch: string;
+  };
+  backups: {
+    backupDir: string;
+  };
+}
+
+export interface NetworkInterfaceInfo {
+  iface: string;
+  ip4: string;
+  ip6: string;
+  mac: string;
+  speed: number;
+  operstate: string;
+}
+
+export interface UfwRule {
+  num: number;
+  to: string;
+  action: string;
+  from: string;
+}
+
+export interface NetworkFirewallData {
+  interfaces: NetworkInterfaceInfo[];
+  dnsServers: string[];
+  ufw: {
+    available: boolean;
+    active: boolean;
+    rules: UfwRule[];
+  };
+}
+
+export interface CloudflareTunnelStatus {
+  status: 'connected' | 'disconnected';
+  containerId: string;
+  uptime: string;
+  logs: string[];
+}
+
+export interface BackupEntry {
+  filename: string;
+  appSlug: string;
+  sizeBytes: number;
+  createdAt: string;
+  path: string;
+}
+
+export interface SmbShareItem {
+  name: string;
+  path: string;
+  readOnly: boolean;
+  guestOk: boolean;
+  comment: string;
+}
+
+export interface SmbShareListResponse {
+  installed: boolean;
+  running: boolean;
+  serverIp: string;
+  shares: SmbShareItem[];
 }

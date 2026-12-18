@@ -5,15 +5,25 @@ import {
 } from '../data/appCatalog';
 import {
   AppCatalogTemplate,
+  AppOverride,
   AuthStatus,
+  BackupEntry,
+  CloudflareTunnelStatus,
   DockerHubResult,
   DrivesResponse,
   FileEntry,
   FileListingResponse,
   InstalledApp,
+  MaterialAccentKey,
+  NetworkFirewallData,
+  SmbShareListResponse,
+  StreamProgressEvent,
+  SystemSettingsData,
   SystemStats,
+  SystemVersionInfo,
 } from '../types/serverOs';
 import { applyGpuPassthrough, sanitizeAppSlug } from '../utils/composeGpu';
+import { normalizeDockerHubItem, RawDockerHubItem } from '../utils/dockerHub';
 import {
   buildSafeMountPoint,
   isCriticalSystemPath,
@@ -21,7 +31,16 @@ import {
   normalizePosixPath,
   validateSingleFileName,
 } from '../utils/pathGuard';
-import { normalizeDockerHubItem, RawDockerHubItem } from '../utils/dockerHub';
+import {
+  applyResourceLimitsToCompose,
+  normalizeGithubRepo,
+  resolveEffectiveWebUrl,
+  validateCustomLaunchUrl,
+  validateHostname,
+  validateSmbShareName,
+  validateTimezone,
+  validateUfwPortSpec,
+} from '../utils/systemHelpers';
 
 // Default to mock mode in preview unless explicitly set to 'false'
 export const IS_MOCK_MODE =
@@ -35,6 +54,116 @@ let inMemoryToken: string | null = null;
 // In-memory mock state for interactive Preview Mode
 let mockStats: SystemStats = structuredClone(INITIAL_MOCK_STATS);
 let mockApps: InstalledApp[] = structuredClone(INITIAL_MOCK_APPS);
+
+let mockCommitSha = 'a4f8c219d04b77f8e31099c4d102a5b6f38910e1';
+const MOCK_LATEST_SHA = 'e93b7104c812ab44d7f921088a41e3c51f22b980';
+
+let mockSettings: SystemSettingsData = {
+  general: {
+    hostname: INITIAL_MOCK_STATS.hostname,
+    timezone: 'America/Los_Angeles',
+    port: 8080,
+    accentKey: 'lavender',
+    timezones: [
+      'UTC',
+      'America/New_York',
+      'America/Chicago',
+      'America/Denver',
+      'America/Los_Angeles',
+      'Europe/London',
+      'Europe/Berlin',
+      'Europe/Paris',
+      'Asia/Tokyo',
+      'Asia/Singapore',
+      'Australia/Sydney',
+    ],
+  },
+  security: {
+    autoLockMinutes: 0,
+    requiresAuth: false,
+  },
+  gpuDefaults: {
+    defaultGpuForNewApps: true,
+  },
+  updates: {
+    githubRepo: 'aetheros/server-os',
+    githubBranch: 'main',
+  },
+  backups: {
+    backupDir: '/opt/server-os/backups',
+  },
+};
+
+let mockNetworkData: NetworkFirewallData = {
+  interfaces: [
+    {
+      iface: 'enp4s0',
+      ip4: '192.168.1.42',
+      ip6: 'fe80::9a2d:c4ff:fe18:4a10',
+      mac: '98:2d:c4:18:4a:10',
+      speed: 2500,
+      operstate: 'up',
+    },
+    {
+      iface: 'docker0',
+      ip4: '172.17.0.1',
+      ip6: '',
+      mac: '02:42:ab:91:3f:04',
+      speed: 10000,
+      operstate: 'up',
+    },
+  ],
+  dnsServers: ['1.1.1.1', '9.9.9.9'],
+  ufw: {
+    available: true,
+    active: true,
+    rules: [
+      { num: 1, to: '22/tcp', action: 'ALLOW IN', from: 'Anywhere' },
+      { num: 2, to: '8080/tcp', action: 'ALLOW IN', from: 'Anywhere' },
+      { num: 3, to: '8096/tcp', action: 'ALLOW IN', from: 'Anywhere' },
+      { num: 4, to: '445/tcp', action: 'ALLOW IN', from: '192.168.1.0/24' },
+    ],
+  },
+};
+
+let mockTunnelStatus: CloudflareTunnelStatus = {
+  status: 'disconnected',
+  containerId: '',
+  uptime: '',
+  logs: [],
+};
+
+let mockBackups: BackupEntry[] = [
+  {
+    filename: 'jellyfin-20261216-030000.tar.gz',
+    appSlug: 'jellyfin',
+    sizeBytes: 184_520_900,
+    createdAt: '2026-12-16T03:00:00Z',
+    path: '/opt/server-os/backups/jellyfin-20261216-030000.tar.gz',
+  },
+  {
+    filename: 'immich-20261217-030000.tar.gz',
+    appSlug: 'immich',
+    sizeBytes: 412_880_120,
+    createdAt: '2026-12-17T03:00:00Z',
+    path: '/opt/server-os/backups/immich-20261217-030000.tar.gz',
+  },
+];
+
+let mockSharesState: SmbShareListResponse = {
+  installed: true,
+  running: true,
+  serverIp: INITIAL_MOCK_STATS.ipAddress,
+  shares: [
+    {
+      name: 'media-pool',
+      path: '/mnt/pool/media',
+      readOnly: false,
+      guestOk: false,
+      comment: 'AetherOS shared media library',
+    },
+  ],
+};
 
 // Simulated virtual filesystem & physical block devices for Preview Mode
 interface MockFsNode {
@@ -113,6 +242,7 @@ const mockFs: Record<string, MockFsNode> = {
     permissions: '-rw-r--r--',
   },
   '/opt/server-os/apps/immich': { name: 'immich', isDirectory: true, size: 0, modifiedAt: '2026-12-12T10:00:00Z', permissions: 'drwxr-xr-x' },
+  '/opt/server-os/backups': { name: 'backups', isDirectory: true, size: 0, modifiedAt: '2026-12-17T03:00:00Z', permissions: 'drwxr-xr-x' },
   '/etc': { name: 'etc', isDirectory: true, size: 0, modifiedAt: '2026-12-01T10:00:00Z', permissions: 'drwxr-xr-x' },
   '/usr': { name: 'usr', isDirectory: true, size: 0, modifiedAt: '2026-12-01T10:00:00Z', permissions: 'drwxr-xr-x' },
 };
@@ -384,6 +514,66 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+async function readNdjsonStream(
+  url: string,
+  body: unknown,
+  onEvent: (event: StreamProgressEvent) => void,
+): Promise<StreamProgressEvent | null> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok && !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Stream request failed (${res.status})`);
+  }
+  if (!res.body) {
+    const single = (await res.json()) as StreamProgressEvent;
+    onEvent(single);
+    return single;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let lastEvent: StreamProgressEvent | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as StreamProgressEvent;
+        lastEvent = parsed;
+        onEvent(parsed);
+      } catch {
+        // Ignore partial chunk
+      }
+    }
+  }
+  if (buffer.trim()) {
+    try {
+      const parsed = JSON.parse(buffer.trim()) as StreamProgressEvent;
+      lastEvent = parsed;
+      onEvent(parsed);
+    } catch {
+      // Ignore trailing junk
+    }
+  }
+  return lastEvent;
+}
+
+export function getTerminalWsUrl(): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/api/terminal`;
+}
+
 export async function fetchAuthStatus(): Promise<AuthStatus> {
   if (IS_MOCK_MODE) {
     return {
@@ -488,6 +678,7 @@ export async function installAppFromStore(params: {
 
     const existingIdx = mockApps.findIndex((a) => a.slug === slug);
     const nowTs = new Date().toISOString();
+    const port = params.template.webPort || params.template.ports[0]?.hostPort || null;
     const newEntry: InstalledApp = {
       id: existingIdx >= 0 ? mockApps[existingIdx].id : `${slug}-${Math.random().toString(16).slice(2, 8)}`,
       slug,
@@ -498,8 +689,8 @@ export async function installAppFromStore(params: {
       status: 'running',
       gpuEnabled: params.gpuEnabled,
       gpuMode: params.gpuEnabled ? 'both' : 'none',
-      webPort: params.template.webPort,
-      webUrl: `http://${mockStats.ipAddress}:${params.template.webPort}`,
+      webPort: port,
+      webUrl: port ? `http://${mockStats.ipAddress}:${port}` : null,
       uptime: 'Up less than a minute',
       cpuPercent: 1.8,
       memoryMb: params.gpuEnabled ? 640 : 280,
@@ -513,11 +704,10 @@ export async function installAppFromStore(params: {
         params.gpuEnabled
           ? `${nowTs} [INFO] Injected NVIDIA GPU reservation + /dev/dri device passthrough`
           : `${nowTs} [INFO] Configured CPU-only runtime profile`,
-        `${nowTs} [INFO] Container ${slug} started on port ${params.template.webPort}`,
+        `${nowTs} [INFO] Container ${slug} started${port ? ` on port ${port}` : ''}`,
       ],
     };
 
-    // Ensure app directory exists in simulated filesystem
     const appFolderPath = `/opt/server-os/apps/${slug}`;
     mockFs[appFolderPath] = {
       name: slug,
@@ -591,6 +781,121 @@ export async function toggleAppGpu(appId: string, gpuEnabled: boolean): Promise<
   return fetchInstalledApps();
 }
 
+export async function saveAppOverride(
+  appId: string,
+  override: AppOverride,
+): Promise<InstalledApp[]> {
+  const safeCustomUrl = validateCustomLaunchUrl(override.customUrl || '');
+  const cleanOverride: AppOverride = {
+    protocol: override.protocol === 'https' ? 'https' : 'http',
+    primaryPort: override.primaryPort || null,
+    customUrl: safeCustomUrl,
+  };
+
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 250));
+    mockApps = mockApps.map((app) => {
+      if (app.id !== appId) return app;
+      const resolved = resolveEffectiveWebUrl({
+        host: mockStats.ipAddress,
+        protocol: cleanOverride.protocol,
+        primaryPort: cleanOverride.primaryPort,
+        customUrl: cleanOverride.customUrl,
+        fallbackPort: app.ports[0]?.hostPort ?? app.webPort,
+      });
+      return {
+        ...app,
+        override: cleanOverride,
+        webPort: resolved.webPort,
+        webUrl: resolved.webUrl,
+      };
+    });
+    return structuredClone(mockApps);
+  }
+
+  await apiFetch(`/api/apps/${encodeURIComponent(appId)}/override`, {
+    method: 'POST',
+    body: JSON.stringify(cleanOverride),
+  });
+  return fetchInstalledApps();
+}
+
+export async function saveAppResourceLimits(
+  appId: string,
+  limits: { memoryLimitMb: number | null; cpuLimit: number | null },
+): Promise<InstalledApp[]> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 320));
+    const nowTs = new Date().toISOString();
+    mockApps = mockApps.map((app) => {
+      if (app.id !== appId) return app;
+      let nextYaml = app.composeYaml;
+      try {
+        nextYaml = applyResourceLimitsToCompose(app.composeYaml, limits);
+      } catch {
+        // Keep existing YAML if non-standard
+      }
+      return {
+        ...app,
+        memoryLimitMb: limits.memoryLimitMb,
+        cpuLimit: limits.cpuLimit,
+        composeYaml: nextYaml,
+        logs: [
+          ...app.logs,
+          `${nowTs} [INFO] Applied resource limits (CPU=${limits.cpuLimit ?? 'unlimited'}, RAM=${limits.memoryLimitMb ? `${limits.memoryLimitMb}MB` : 'unlimited'})`,
+        ],
+      };
+    });
+    return structuredClone(mockApps);
+  }
+
+  await apiFetch(`/api/apps/${encodeURIComponent(appId)}/resources`, {
+    method: 'POST',
+    body: JSON.stringify(limits),
+  });
+  return fetchInstalledApps();
+}
+
+export async function updateAppContainer(
+  appId: string,
+  onProgress: (event: StreamProgressEvent) => void,
+): Promise<InstalledApp[]> {
+  if (IS_MOCK_MODE) {
+    const target = mockApps.find((a) => a.id === appId);
+    onProgress({ step: 'pulling', message: `Pulling latest image for ${target?.name || appId}...` });
+    await new Promise((r) => setTimeout(r, 650));
+    onProgress({ step: 'recreating', message: 'Recreating container with latest image...' });
+    await new Promise((r) => setTimeout(r, 550));
+    const nowTs = new Date().toISOString();
+    mockApps = mockApps.map((app) =>
+      app.id === appId
+        ? {
+            ...app,
+            status: 'running',
+            uptime: 'Up just now (updated)',
+            logs: [
+              ...app.logs,
+              `${nowTs} [INFO] Pulled latest ${app.image} digest`,
+              `${nowTs} [INFO] Recreated ${app.name} via docker compose up -d`,
+            ],
+          }
+        : app,
+    );
+    onProgress({ step: 'complete', message: 'Container updated and healthy.', done: true });
+    return structuredClone(mockApps);
+  }
+
+  const last = await readNdjsonStream(
+    `/api/apps/${encodeURIComponent(appId)}/update`,
+    {},
+    onProgress,
+  );
+  if (last?.step === 'error') {
+    throw new Error(last.message || 'Container update failed.');
+  }
+  return fetchInstalledApps();
+}
+
 export async function performAppAction(
   appId: string,
   action: 'start' | 'stop' | 'restart' | 'remove',
@@ -661,7 +966,6 @@ export async function searchDockerHub(query: string): Promise<DockerHubResult[]>
 
   if (IS_MOCK_MODE) {
     if (!dockerHubCorsBlocked) {
-      // Attempt live Docker Hub v2 lookup first; gracefully fall back on CORS/network blocks in sandbox
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2200);
       try {
@@ -677,7 +981,6 @@ export async function searchDockerHub(query: string): Promise<DockerHubResult[]>
           }
         }
       } catch {
-        // Expected in preview sandboxes where CORS blocks direct browser calls to hub.docker.com
         dockerHubCorsBlocked = true;
       } finally {
         clearTimeout(timer);
@@ -947,8 +1250,511 @@ export async function downloadFile(targetPath: string, fileName: string): Promis
   URL.revokeObjectURL(url);
 }
 
+// --- SMB / Samba File Sharing ---
+export async function fetchSmbShares(): Promise<SmbShareListResponse> {
+  if (IS_MOCK_MODE) {
+    return structuredClone(mockSharesState);
+  }
+  return apiFetch<SmbShareListResponse>('/api/shares');
+}
+
+export async function saveSmbShare(params: {
+  shareName: string;
+  folderPath: string;
+  readOnly: boolean;
+  guestOk: boolean;
+  comment?: string;
+  smbPassword?: string;
+}): Promise<{ uncPath: string; state: SmbShareListResponse }> {
+  const safeName = validateSmbShareName(params.shareName);
+  const cleanPath = normalizePosixPath(params.folderPath);
+  if (isCriticalSystemPath(cleanPath)) {
+    throw new Error('Cannot share a protected OS system directory.');
+  }
+
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 380));
+    const filtered = mockSharesState.shares.filter((s) => s.name !== safeName);
+    filtered.push({
+      name: safeName,
+      path: cleanPath,
+      readOnly: params.readOnly,
+      guestOk: params.guestOk,
+      comment: params.comment?.trim() || `AetherOS share (${safeName})`,
+    });
+    mockSharesState = {
+      ...mockSharesState,
+      installed: true,
+      running: true,
+      shares: filtered,
+    };
+    return {
+      uncPath: `\\\\${mockSharesState.serverIp}\\${safeName}`,
+      state: structuredClone(mockSharesState),
+    };
+  }
+
+  const res = await apiFetch<{ uncPath: string; shares: SmbShareListResponse['shares'] }>(
+    '/api/shares',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        shareName: safeName,
+        folderPath: cleanPath,
+        readOnly: params.readOnly,
+        guestOk: params.guestOk,
+        comment: params.comment,
+        smbPassword: params.smbPassword,
+      }),
+    },
+  );
+  const latest = await fetchSmbShares();
+  return { uncPath: res.uncPath, state: latest };
+}
+
+export async function deleteSmbShare(name: string): Promise<SmbShareListResponse> {
+  const safeName = validateSmbShareName(name);
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 200));
+    mockSharesState = {
+      ...mockSharesState,
+      shares: mockSharesState.shares.filter((s) => s.name !== safeName),
+    };
+    return structuredClone(mockSharesState);
+  }
+  await apiFetch(`/api/shares/${encodeURIComponent(safeName)}`, { method: 'DELETE' });
+  return fetchSmbShares();
+}
+
+// --- GitHub Auto-Update & Self-Updater ---
+export async function fetchSystemVersion(repoOverride?: string): Promise<SystemVersionInfo> {
+  if (IS_MOCK_MODE) {
+    const repo = repoOverride ? normalizeGithubRepo(repoOverride) : mockSettings.updates.githubRepo;
+    const isUpToDate = mockCommitSha === MOCK_LATEST_SHA;
+    return {
+      configured: Boolean(repo),
+      repo,
+      branch: mockSettings.updates.githubBranch || 'main',
+      currentCommit: mockCommitSha,
+      latestCommit: MOCK_LATEST_SHA,
+      latestMessage: isUpToDate
+        ? 'AetherOS is running the latest main commit'
+        : 'feat(settings): add Cloudflare Tunnel manager & live container resource caps',
+      latestDate: '2026-12-17T18:15:00Z',
+      updateAvailable: Boolean(repo) && !isUpToDate,
+    };
+  }
+  const qs = repoOverride ? `?repo=${encodeURIComponent(repoOverride)}` : '';
+  return apiFetch<SystemVersionInfo>(`/api/system/version${qs}`);
+}
+
+export async function runSystemUpdate(
+  onProgress: (event: StreamProgressEvent) => void,
+  params?: { repo?: string; branch?: string },
+): Promise<StreamProgressEvent | null> {
+  if (IS_MOCK_MODE) {
+    const steps: StreamProgressEvent[] = [
+      { step: 'pulling', message: 'Pulling latest changes from GitHub...' },
+      { step: 'installing', message: 'Installing dependencies...' },
+      { step: 'building', message: 'Rebuilding UI...' },
+      {
+        step: 'restarting',
+        message: 'Restarting AetherOS...',
+        done: true,
+        newCommit: MOCK_LATEST_SHA,
+      },
+    ];
+    let last: StreamProgressEvent | null = null;
+    for (const step of steps) {
+      await new Promise((r) => setTimeout(r, 650));
+      last = step;
+      onProgress(step);
+    }
+    mockCommitSha = MOCK_LATEST_SHA;
+    return last;
+  }
+
+  return readNdjsonStream('/api/system/update', params || {}, onProgress);
+}
+
+export async function pollHealthUntilReady(timeoutMs = 60000): Promise<boolean> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 450));
+    return true;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (res.ok) return true;
+    } catch {
+      // Server still restarting
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+  return false;
+}
+
+// --- Full System Settings ---
+export async function fetchSystemSettings(): Promise<SystemSettingsData> {
+  if (IS_MOCK_MODE) {
+    return structuredClone(mockSettings);
+  }
+  return apiFetch<SystemSettingsData>('/api/settings');
+}
+
+export async function saveGeneralSettings(params: {
+  hostname: string;
+  timezone: string;
+  port: number;
+  accentKey: MaterialAccentKey;
+}): Promise<{ hostname: string; port: number; requiresRestart: boolean }> {
+  const safeHostname = validateHostname(params.hostname);
+  const safeTimezone = validateTimezone(params.timezone);
+  const portNum = Number(params.port);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error('Port must be between 1 and 65535.');
+  }
+
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 250));
+    const requiresRestart = portNum !== mockSettings.general.port;
+    mockSettings = {
+      ...mockSettings,
+      general: {
+        ...mockSettings.general,
+        hostname: safeHostname,
+        timezone: safeTimezone,
+        port: portNum,
+        accentKey: params.accentKey,
+      },
+    };
+    mockStats = { ...mockStats, hostname: safeHostname };
+    return { hostname: safeHostname, port: portNum, requiresRestart };
+  }
+
+  return apiFetch<{ hostname: string; port: number; requiresRestart: boolean }>(
+    '/api/settings/general',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        hostname: safeHostname,
+        timezone: safeTimezone,
+        port: portNum,
+        accentKey: params.accentKey,
+      }),
+    },
+  );
+}
+
+export async function saveAppearanceAccent(accentKey: MaterialAccentKey): Promise<void> {
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      general: { ...mockSettings.general, accentKey },
+    };
+    return;
+  }
+  await apiFetch('/api/settings/appearance', {
+    method: 'POST',
+    body: JSON.stringify({ accentKey }),
+  });
+}
+
+export async function changeAdminPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<string> {
+  if (newPassword.length < 8) {
+    throw new Error('New password must be at least 8 characters.');
+  }
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 300));
+    inMemoryToken = 'preview-session-rotated';
+    return 'Preview Mode: Admin password rotated and older tokens invalidated.';
+  }
+  const res = await apiFetch<{ ok: boolean; token: string; message: string }>(
+    '/api/settings/password',
+    {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    },
+  );
+  inMemoryToken = res.token;
+  return res.message;
+}
+
+export async function saveSecuritySettings(autoLockMinutes: number): Promise<number> {
+  const clean = Math.max(0, Math.min(1440, Math.round(Number(autoLockMinutes) || 0)));
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      security: { ...mockSettings.security, autoLockMinutes: clean },
+    };
+    return clean;
+  }
+  const res = await apiFetch<{ autoLockMinutes: number }>('/api/settings/security', {
+    method: 'POST',
+    body: JSON.stringify({ autoLockMinutes: clean }),
+  });
+  return res.autoLockMinutes;
+}
+
+export async function saveGpuDefaults(defaultGpuForNewApps: boolean): Promise<boolean> {
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      gpuDefaults: { defaultGpuForNewApps },
+    };
+    return defaultGpuForNewApps;
+  }
+  const res = await apiFetch<{ defaultGpuForNewApps: boolean }>('/api/settings/gpu', {
+    method: 'POST',
+    body: JSON.stringify({ defaultGpuForNewApps }),
+  });
+  return res.defaultGpuForNewApps;
+}
+
+export async function saveUpdateSettings(
+  githubRepo: string,
+  githubBranch: string,
+): Promise<{ githubRepo: string; githubBranch: string }> {
+  const repo = githubRepo.trim() ? normalizeGithubRepo(githubRepo) : '';
+  const branch = githubBranch.trim() || 'main';
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      updates: { githubRepo: repo, githubBranch: branch },
+    };
+    return { githubRepo: repo, githubBranch: branch };
+  }
+  return apiFetch<{ githubRepo: string; githubBranch: string }>('/api/settings/updates', {
+    method: 'POST',
+    body: JSON.stringify({ githubRepo: repo, githubBranch: branch }),
+  });
+}
+
+// --- Network & Firewall ---
+export async function fetchNetworkAndFirewall(): Promise<NetworkFirewallData> {
+  if (IS_MOCK_MODE) {
+    return structuredClone(mockNetworkData);
+  }
+  return apiFetch<NetworkFirewallData>('/api/settings/network');
+}
+
+export async function mutateUfwRule(params: {
+  action: 'enable' | 'disable' | 'allow' | 'delete';
+  portSpec?: string;
+  ruleNum?: number;
+}): Promise<NetworkFirewallData['ufw']> {
+  if (params.action === 'allow') {
+    validateUfwPortSpec(params.portSpec || '');
+  }
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (params.action === 'enable') {
+      mockNetworkData.ufw.active = true;
+    } else if (params.action === 'disable') {
+      mockNetworkData.ufw.active = false;
+    } else if (params.action === 'allow') {
+      const safeSpec = validateUfwPortSpec(params.portSpec || '');
+      const to = safeSpec.includes('/') ? safeSpec : `${safeSpec}/tcp`;
+      const nextNum =
+        mockNetworkData.ufw.rules.reduce((max, r) => Math.max(max, r.num), 0) + 1;
+      if (!mockNetworkData.ufw.rules.some((r) => r.to === to)) {
+        mockNetworkData.ufw.rules.push({
+          num: nextNum,
+          to,
+          action: 'ALLOW IN',
+          from: 'Anywhere',
+        });
+      }
+    } else if (params.action === 'delete' && params.ruleNum) {
+      mockNetworkData.ufw.rules = mockNetworkData.ufw.rules
+        .filter((r) => r.num !== params.ruleNum)
+        .map((r, idx) => ({ ...r, num: idx + 1 }));
+    }
+    return structuredClone(mockNetworkData.ufw);
+  }
+
+  const res = await apiFetch<{ ufw: NetworkFirewallData['ufw'] }>('/api/settings/ufw', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return res.ufw;
+}
+
+// --- Cloudflare Tunnel ---
+export async function fetchTunnelStatus(): Promise<CloudflareTunnelStatus> {
+  if (IS_MOCK_MODE) {
+    return structuredClone(mockTunnelStatus);
+  }
+  return apiFetch<CloudflareTunnelStatus>('/api/settings/tunnel');
+}
+
+export async function connectCloudflareTunnel(token: string): Promise<CloudflareTunnelStatus> {
+  const clean = token.trim();
+  if (!clean || clean.length < 16 || /\s/.test(clean)) {
+    throw new Error('Please paste a valid Cloudflare Tunnel connector token.');
+  }
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 550));
+    const now = new Date().toISOString();
+    mockTunnelStatus = {
+      status: 'connected',
+      containerId: 'cf-94f8a21bc042',
+      uptime: `Started ${now}`,
+      logs: [
+        `${now} INF Starting tunnel tunnelID=7e4f29a1-c842-48ab-910b`,
+        `${now} INF Connection registered connIndex=0 location=SJC02`,
+        `${now} INF Connection registered connIndex=1 location=LAX04`,
+        `${now} INF Forwarding ingress traffic to http://localhost:8080`,
+      ],
+    };
+    return structuredClone(mockTunnelStatus);
+  }
+  await apiFetch('/api/settings/tunnel/connect', {
+    method: 'POST',
+    body: JSON.stringify({ token: clean }),
+  });
+  return fetchTunnelStatus();
+}
+
+export async function disconnectCloudflareTunnel(): Promise<CloudflareTunnelStatus> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 300));
+    mockTunnelStatus = {
+      status: 'disconnected',
+      containerId: '',
+      uptime: '',
+      logs: [],
+    };
+    return structuredClone(mockTunnelStatus);
+  }
+  await apiFetch('/api/settings/tunnel/disconnect', { method: 'POST' });
+  return fetchTunnelStatus();
+}
+
+// --- Docker Prune & Backups ---
+export async function pruneDockerSystem(): Promise<{ reclaimed: string; output: string }> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 550));
+    return {
+      reclaimed: '2.48 GB',
+      output: 'Deleted unused build cache and dangling layers. Total reclaimed space: 2.48GB',
+    };
+  }
+  return apiFetch<{ reclaimed: string; output: string }>('/api/system/docker-prune', {
+    method: 'POST',
+  });
+}
+
+export async function fetchBackups(): Promise<{ backupDir: string; backups: BackupEntry[] }> {
+  if (IS_MOCK_MODE) {
+    return {
+      backupDir: mockSettings.backups.backupDir,
+      backups: structuredClone(mockBackups),
+    };
+  }
+  return apiFetch<{ backupDir: string; backups: BackupEntry[] }>('/api/backups');
+}
+
+export async function saveBackupDir(backupDir: string): Promise<string> {
+  const clean = normalizePosixPath(backupDir);
+  if (isCriticalSystemPath(clean)) {
+    throw new Error('Cannot store backups inside a protected OS system directory.');
+  }
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      backups: { backupDir: clean },
+    };
+    return clean;
+  }
+  const res = await apiFetch<{ backupDir: string }>('/api/settings/backups', {
+    method: 'POST',
+    body: JSON.stringify({ backupDir: clean }),
+  });
+  return res.backupDir;
+}
+
+export async function createAppBackup(slug: string): Promise<BackupEntry> {
+  const safeSlug = sanitizeAppSlug(slug);
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 500));
+    const now = new Date();
+    const stamp = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(
+      now.getUTCDate(),
+    ).padStart(2, '0')}-${String(now.getUTCHours()).padStart(2, '0')}${String(
+      now.getUTCMinutes(),
+    ).padStart(2, '0')}${String(now.getUTCSeconds()).padStart(2, '0')}`;
+    const filename = `${safeSlug}-${stamp}.tar.gz`;
+    const entry: BackupEntry = {
+      filename,
+      appSlug: safeSlug,
+      sizeBytes: 96_420_000 + Math.round(Math.random() * 80_000_000),
+      createdAt: now.toISOString(),
+      path: `${mockSettings.backups.backupDir}/${filename}`,
+    };
+    mockBackups = [entry, ...mockBackups];
+    return entry;
+  }
+  const res = await apiFetch<{ backup: BackupEntry }>('/api/backups/create', {
+    method: 'POST',
+    body: JSON.stringify({ slug: safeSlug }),
+  });
+  return res.backup;
+}
+
+export async function restoreAppBackup(filename: string): Promise<string> {
+  const safeName = validateSingleFileName(filename);
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 500));
+    return safeName.replace(/-\d{8}-\d{6}\.tar\.gz$/, '').replace(/\.tar\.gz$/, '');
+  }
+  const res = await apiFetch<{ restoredApp: string }>('/api/backups/restore', {
+    method: 'POST',
+    body: JSON.stringify({ filename: safeName }),
+  });
+  return res.restoredApp;
+}
+
+export async function deleteAppBackup(filename: string): Promise<void> {
+  const safeName = validateSingleFileName(filename);
+  if (IS_MOCK_MODE) {
+    mockBackups = mockBackups.filter((b) => b.filename !== safeName);
+    return;
+  }
+  await apiFetch(`/api/backups/${encodeURIComponent(safeName)}`, { method: 'DELETE' });
+}
+
+export async function downloadAppBackup(filename: string): Promise<void> {
+  const safeName = validateSingleFileName(filename);
+  let blob: Blob;
+  if (IS_MOCK_MODE) {
+    blob = new Blob([`AetherOS simulated archive: ${safeName}\n`], {
+      type: 'application/gzip',
+    });
+  } else {
+    const res = await fetch(`/api/backups/${encodeURIComponent(safeName)}/download`, {
+      headers: inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {},
+    });
+    if (!res.ok) throw new Error(`Backup download failed (${res.status})`);
+    blob = await res.blob();
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// --- Power & Service Control ---
 export async function triggerSystemAction(
-  action: 'reboot' | 'shutdown',
+  action: 'reboot' | 'shutdown' | 'restart-service',
 ): Promise<{ ok: boolean; message: string }> {
   if (IS_MOCK_MODE) {
     await new Promise((r) => setTimeout(r, 400));
@@ -957,7 +1763,9 @@ export async function triggerSystemAction(
       message:
         action === 'reboot'
           ? 'Preview Mode: Simulated host reboot signal sent to systemctl.'
-          : 'Preview Mode: Simulated host poweroff signal sent to systemctl.',
+          : action === 'shutdown'
+            ? 'Preview Mode: Simulated host poweroff signal sent to systemctl.'
+            : 'Preview Mode: Simulated AetherOS service restart completed.',
     };
   }
   return apiFetch<{ ok: boolean; message: string }>(`/api/system/${action}`, {
