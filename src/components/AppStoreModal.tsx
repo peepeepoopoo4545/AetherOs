@@ -35,6 +35,7 @@ interface AppStoreModalProps {
   installedApps: InstalledApp[];
   hostGpu: GpuMetrics;
   defaultGpuForNewApps?: boolean;
+  appsBaseDir?: string;
   onClose: () => void;
   onInstall: (params: {
     template: AppCatalogTemplate;
@@ -96,6 +97,7 @@ export function AppStoreModal({
   installedApps,
   hostGpu,
   defaultGpuForNewApps = true,
+  appsBaseDir,
   onClose,
   onInstall,
 }: AppStoreModalProps) {
@@ -941,6 +943,7 @@ export function AppStoreModal({
           initialGpuEnabled={configureHubItem.gpuEnabled}
           hostGpu={hostGpu}
           installedApps={installedApps}
+          appsBaseDir={appsBaseDir}
           onClose={() => setConfigureHubItem(null)}
           onDeploy={async (params) => {
             await onInstall(params);

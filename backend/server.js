@@ -22,6 +22,8 @@ import {
 } from './composeHelper.js';
 import {
   buildSafeMountPoint,
+  isCanonicalPathStrictlyInside,
+  isCriticalOrSymlinkProtected,
   isCriticalSystemPath,
   isPathStrictlyInside,
   isSystemMountProtected,
@@ -30,6 +32,7 @@ import {
   validateSingleFileName,
 } from './pathGuard.js';
 import {
+  assertSafeRegistryUrlResolved,
   isSafeHttpsUrl,
   normalizeDockerHubResult,
   parseExposedPortsMap,
@@ -69,6 +72,7 @@ let APPS_BASE_DIR = path.resolve(process.env.APPS_BASE_DIR || '/opt/server-os/ap
 const DEFAULT_BACKUP_DIR = path.resolve(process.env.BACKUP_BASE_DIR || '/opt/server-os/backups');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const AUTH_HASH_FILE = path.resolve(ROOT_DIR, '.admin-hash');
+const SESSIONS_FILE = path.resolve(ROOT_DIR, '.sessions.json');
 const OVERRIDES_FILE = path.resolve(ROOT_DIR, 'app-overrides.json');
 const SETTINGS_FILE = path.resolve(ROOT_DIR, 'settings.json');
 const GIT_COMMIT_FILE = path.resolve(ROOT_DIR, '.git-commit');
@@ -84,7 +88,14 @@ const docker = new Docker({ socketPath: process.env.DOCKER_SOCKET || '/var/run/d
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '50mb' }));
+const jsonSmallParser = express.json({ limit: '2mb' });
+const jsonUploadParser = express.json({ limit: '50mb' });
+app.use((req, res, next) => {
+  if (req.method === 'POST' && req.path === '/api/files/upload') {
+    return jsonUploadParser(req, res, next);
+  }
+  return jsonSmallParser(req, res, next);
+});
 
 // Track rolling CPU load history for live sparklines
 const cpuHistory = [];
@@ -108,7 +119,17 @@ const DEFAULT_SETTINGS = {
   githubRepo: process.env.GITHUB_REPO || '',
   githubBranch: process.env.GITHUB_BRANCH || 'main',
 };
-const VALID_UI_STYLES = ['liquid-glass', 'material-you', 'obsidian', 'nordic'];
+const VALID_UI_STYLES = [
+  'zen-minimal',
+  'mono-list',
+  'liquid-glass',
+  'material-you',
+  'obsidian',
+  'nordic',
+  'bento-studio',
+  'command-center',
+  'terminal-ops',
+];
 
 function loadJsonFile(filePath, fallback) {
   try {
@@ -173,6 +194,89 @@ const SESSION_TTL_SEC = 24 * 60 * 60;
 const SESSION_TTL_MS = SESSION_TTL_SEC * 1000;
 const PASSIVE_AUTH_PATHS = new Set(['/api/stats', '/api/system/version', '/api/auth/status']);
 const activeSessions = new Map();
+const loginAttempts = new Map();
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_BASE_LOCK_MS = 30 * 1000;
+const LOGIN_MAX_LOCK_MS = 15 * 60 * 1000;
+
+function loadPersistedSessions() {
+  try {
+    if (!fs.existsSync(SESSIONS_FILE)) return;
+    const raw = fs.readFileSync(SESSIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    const now = Date.now();
+    for (const [sid, rec] of Object.entries(parsed)) {
+      if (
+        typeof sid === 'string' &&
+        rec &&
+        typeof rec.createdAt === 'number' &&
+        typeof rec.lastActivityAt === 'number' &&
+        now - rec.createdAt < SESSION_TTL_MS
+      ) {
+        activeSessions.set(sid, {
+          createdAt: rec.createdAt,
+          lastActivityAt: rec.lastActivityAt,
+        });
+      }
+    }
+  } catch {
+    // Ignore corrupt session store
+  }
+}
+
+let sessionPersistTimer = null;
+function persistSessionsSoon() {
+  if (sessionPersistTimer) return;
+  sessionPersistTimer = setTimeout(() => {
+    sessionPersistTimer = null;
+    try {
+      const obj = Object.fromEntries(activeSessions.entries());
+      const tmp = `${SESSIONS_FILE}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, `${JSON.stringify(obj)}\n`, { mode: 0o600 });
+      fs.chmodSync(tmp, 0o600);
+      fs.renameSync(tmp, SESSIONS_FILE);
+    } catch {
+      // Ignore write failures in read-only environments
+    }
+  }, 500);
+  if (typeof sessionPersistTimer.unref === 'function') sessionPersistTimer.unref();
+}
+
+function getClientIp(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+function checkLoginThrottle(ip) {
+  const rec = loginAttempts.get(ip);
+  if (!rec) return { blocked: false, retryAfterSec: 0 };
+  const now = Date.now();
+  if (rec.lockedUntil && rec.lockedUntil > now) {
+    return { blocked: true, retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) };
+  }
+  if (rec.lockedUntil && rec.lockedUntil <= now) {
+    rec.lockedUntil = 0;
+  }
+  return { blocked: false, retryAfterSec: 0 };
+}
+
+function recordLoginFailure(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip) || { failures: 0, lockedUntil: 0 };
+  rec.failures += 1;
+  if (rec.failures >= LOGIN_MAX_FAILURES) {
+    const exponent = Math.min(6, rec.failures - LOGIN_MAX_FAILURES);
+    const lockMs = Math.min(LOGIN_MAX_LOCK_MS, LOGIN_BASE_LOCK_MS * Math.pow(2, exponent));
+    rec.lockedUntil = now + lockMs;
+  }
+  loginAttempts.set(ip, rec);
+}
+
+function clearLoginFailures(ip) {
+  loginAttempts.delete(ip);
+}
+
+loadPersistedSessions();
 
 function getConfiguredAdminPassword() {
   return (process.env.ADMIN_PASSWORD || '').trim();
@@ -246,6 +350,7 @@ function signSessionToken() {
     createdAt: now,
     lastActivityAt: now,
   });
+  persistSessionsSoon();
   const payload = {
     sub: 'admin',
     sid,
@@ -275,10 +380,12 @@ function verifySessionToken(token, { touch = false } = {}) {
     const autoLockMs = getAutoLockMs();
     if (autoLockMs > 0 && now - session.lastActivityAt > autoLockMs) {
       activeSessions.delete(parsed.sid);
+      persistSessionsSoon();
       return null;
     }
     if (touch) {
       session.lastActivityAt = now;
+      persistSessionsSoon();
     }
     return { sid: parsed.sid, session };
   } catch {
@@ -290,6 +397,7 @@ function revokeSessionToken(token) {
   const verified = verifySessionToken(token, { touch: false });
   if (verified) {
     activeSessions.delete(verified.sid);
+    persistSessionsSoon();
   }
 }
 
@@ -528,8 +636,9 @@ function maskSensitiveEnv(key, value) {
   const isSensitive = sensitivePattern.test(key);
   return {
     key,
-    value: value ?? '',
+    value: isSensitive ? '' : (value ?? ''),
     sensitive: isSensitive,
+    redacted: isSensitive,
   };
 }
 
@@ -649,10 +758,20 @@ app.post('/api/auth/login', (req, res) => {
   if (!hasAnyAdminCredential()) {
     return res.status(409).json({ error: 'Initial admin setup required.', requiresSetup: true });
   }
+  const clientIp = getClientIp(req);
+  const throttle = checkLoginThrottle(clientIp);
+  if (throttle.blocked) {
+    res.setHeader('Retry-After', String(throttle.retryAfterSec));
+    return res.status(429).json({
+      error: `Too many failed login attempts. Try again in ${throttle.retryAfterSec}s.`,
+    });
+  }
   const { password } = req.body || {};
   if (!verifyPassword(password)) {
+    recordLoginFailure(clientIp);
     return res.status(401).json({ error: 'Invalid admin password.' });
   }
+  clearLoginFailures(clientIp);
   const token = signSessionToken();
   setSessionCookie(req, res, token);
   return res.json({ token, expiresIn: SESSION_TTL_SEC });
@@ -999,12 +1118,20 @@ app.get('/api/apps', requireAuth, async (req, res) => {
       docker.listContainers({ all: true }),
       fetchLiveContainerStatsMap(),
     ]);
-    const reqHost = (req.headers.host || 'localhost').split(':')[0];
+    const rawHostHeader = String(req.headers.host || 'localhost').trim();
+    let reqHost = 'localhost';
+    try {
+      reqHost = new URL(`http://${rawHostHeader}`).hostname || 'localhost';
+    } catch {
+      reqHost = rawHostHeader.startsWith('[')
+        ? rawHostHeader.slice(0, rawHostHeader.indexOf(']') + 1) || 'localhost'
+        : rawHostHeader.split(':')[0] || 'localhost';
+    }
     const overrides = getAppOverrides();
 
     const visibleContainers = containers.filter((c) => {
       const rawName = (c.Names?.[0] || '').replace(/^\//, '').toLowerCase();
-      return rawName !== TUNNEL_CONTAINER_NAME.toLowerCase() && rawName !== 'aethernos-cloudflared';
+      return rawName !== TUNNEL_CONTAINER_NAME.toLowerCase();
     });
 
     const detailed = await Promise.all(
@@ -1142,7 +1269,7 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
 
     const hostGpu = await detectHostGpuCapabilities();
     const capabilities = {
-      hasNvidia: hostGpu.hasNvidia || !hostGpu.hasDri,
+      hasNvidia: hostGpu.hasNvidia,
       hasDri: hostGpu.hasDri,
     };
 
@@ -1278,14 +1405,28 @@ app.post('/api/apps/:id/ports', requireAuth, async (req, res) => {
     }
 
     const existingYaml = fs.readFileSync(composePath, 'utf8');
-    const updatedYaml = applyPortsToCompose(existingYaml, normalizedPorts, serviceName);
+    let updatedYaml;
+    try {
+      updatedYaml = applyPortsToCompose(existingYaml, normalizedPorts, serviceName);
+    } catch (validationErr) {
+      return res.status(400).json({ error: validationErr.message });
+    }
     fs.writeFileSync(composePath, updatedYaml, 'utf8');
 
-    await execFileAsync(
-      'docker',
-      ['compose', '-f', composePath, 'up', '--no-start', '--force-recreate'],
-      { cwd: composeDir, timeout: 120000 },
-    );
+    try {
+      await execFileAsync(
+        'docker',
+        ['compose', '-f', composePath, 'up', '--no-start', '--force-recreate'],
+        { cwd: composeDir, timeout: 120000 },
+      );
+    } catch (composeErr) {
+      try {
+        fs.writeFileSync(composePath, existingYaml, 'utf8');
+      } catch {
+        // Ignore rollback write failure
+      }
+      throw composeErr;
+    }
 
     const overrides = getAppOverrides();
     const currentOverride = overrides[slug] || {};
@@ -1356,9 +1497,9 @@ app.post('/api/apps/:id/resources', requireAuth, async (req, res) => {
     // Apply live limit via docker update
     const updateArgs = ['update'];
     if (cleanMem !== null) {
-      updateArgs.push('--memory', `${cleanMem}m`, '--memory-swap', '-1');
+      updateArgs.push('--memory', `${cleanMem}m`, '--memory-swap', `${cleanMem}m`);
     } else {
-      updateArgs.push('--memory', '0');
+      updateArgs.push('--memory', '0', '--memory-swap', '0');
     }
     if (cleanCpu !== null) {
       updateArgs.push('--cpus', String(cleanCpu));
@@ -1480,7 +1621,7 @@ app.post('/api/apps/:id/gpu', requireAuth, async (req, res) => {
       existingYaml,
       gpuEnabled,
       {
-        hasNvidia: hostGpu.hasNvidia || !hostGpu.hasDri,
+        hasNvidia: hostGpu.hasNvidia,
         hasDri: hostGpu.hasDri,
       },
       serviceName,
@@ -1488,11 +1629,24 @@ app.post('/api/apps/:id/gpu', requireAuth, async (req, res) => {
 
     fs.writeFileSync(resolvedCompose, updatedYaml, 'utf8');
 
-    const { stdout, stderr } = await execFileAsync(
-      'docker',
-      ['compose', '-f', resolvedCompose, 'up', '-d', '--force-recreate'],
-      { cwd: composeDir, timeout: 180000 },
-    );
+    let stdout;
+    let stderr;
+    try {
+      const resExec = await execFileAsync(
+        'docker',
+        ['compose', '-f', resolvedCompose, 'up', '-d', '--force-recreate'],
+        { cwd: composeDir, timeout: 180000 },
+      );
+      stdout = resExec.stdout;
+      stderr = resExec.stderr;
+    } catch (composeErr) {
+      try {
+        fs.writeFileSync(resolvedCompose, existingYaml, 'utf8');
+      } catch {
+        // Ignore rollback write failure
+      }
+      throw composeErr;
+    }
 
     return res.json({
       ok: true,
@@ -1540,7 +1694,7 @@ app.post('/api/apps/:id/:action', requireAuth, async (req, res) => {
         await container.remove({ force: true, v: deleteData });
       }
 
-      if (deleteData && composeDir && isPathStrictlyInside(composeDir, APPS_BASE_DIR)) {
+      if (deleteData && composeDir && isCanonicalPathStrictlyInside(composeDir, APPS_BASE_DIR)) {
         fs.rmSync(composeDir, { recursive: true, force: true });
         deletedData = true;
       }
@@ -1651,12 +1805,26 @@ function parseWwwAuthenticate(headerValue) {
 
 async function fetchWithValidatedRedirects(url, options = {}, maxRedirects = 4) {
   let currentUrl = url;
+  const initialOrigin = new URL(url).origin;
+  let currentHeaders = { ...(options.headers || {}) };
+
   for (let i = 0; i <= maxRedirects; i += 1) {
-    if (!isSafeHttpsUrl(currentUrl)) {
-      throw new Error('Blocked unsafe registry redirect target.');
+    const parsedCurrent = await assertSafeRegistryUrlResolved(currentUrl);
+    if (parsedCurrent.origin !== initialOrigin) {
+      // Never leak Authorization/Cookie tokens across cross-origin CDN redirects
+      const stripped = {};
+      for (const [k, v] of Object.entries(currentHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower !== 'authorization' && lower !== 'cookie') {
+          stripped[k] = v;
+        }
+      }
+      currentHeaders = stripped;
     }
+
     const res = await fetch(currentUrl, {
       ...options,
+      headers: currentHeaders,
       redirect: 'manual',
       signal: AbortSignal.timeout(7000),
     });
@@ -1903,7 +2071,43 @@ app.post('/api/drives/unmount', requireAuth, async (req, res) => {
       ? validateBlockDevicePath(target)
       : normalizePosixPath(target);
 
-    if (!cleanTarget.startsWith('/dev/') && isSystemMountProtected(cleanTarget)) {
+    if (cleanTarget.startsWith('/dev/')) {
+      let mountPoints = [];
+      try {
+        const { stdout } = await execFileAsync(
+          'lsblk',
+          ['-J', '-o', 'PATH,MOUNTPOINT,MOUNTPOINTS', cleanTarget],
+          { timeout: 4000 },
+        );
+        const parsed = JSON.parse(stdout || '{}');
+        for (const dev of parsed.blockdevices || []) {
+          if (typeof dev.mountpoint === 'string' && dev.mountpoint.trim()) {
+            mountPoints.push(dev.mountpoint.trim());
+          }
+          if (Array.isArray(dev.mountpoints)) {
+            for (const mp of dev.mountpoints) {
+              if (typeof mp === 'string' && mp.trim()) mountPoints.push(mp.trim());
+            }
+          }
+        }
+      } catch {
+        // Fallback to /proc/mounts lookup
+        try {
+          const procMounts = fs.readFileSync('/proc/mounts', 'utf8');
+          for (const line of procMounts.split(/\r?\n/)) {
+            const parts = line.split(/\s+/);
+            if (parts[0] === cleanTarget && parts[1]) {
+              mountPoints.push(parts[1]);
+            }
+          }
+        } catch {
+          mountPoints = [];
+        }
+      }
+      if (mountPoints.some((mp) => isSystemMountProtected(mp))) {
+        return res.status(403).json({ error: 'Cannot unmount a protected system filesystem.' });
+      }
+    } else if (isSystemMountProtected(cleanTarget)) {
       return res.status(403).json({ error: 'Cannot unmount a protected system filesystem.' });
     }
 
@@ -1976,6 +2180,9 @@ app.post('/api/files/mkdir', requireAuth, (req, res) => {
     const safeParent = normalizePosixPath(parentPath || '/');
     const safeName = validateSingleFileName(name);
     const targetPath = path.posix.join(safeParent, safeName);
+    if (isCriticalOrSymlinkProtected(targetPath)) {
+      return res.status(403).json({ error: 'Cannot create folders inside protected system paths.' });
+    }
 
     fs.mkdirSync(targetPath, { recursive: false });
     return res.json({ ok: true, path: targetPath });
@@ -1988,12 +2195,12 @@ app.post('/api/files/rename', requireAuth, (req, res) => {
   try {
     const { targetPath, newName } = req.body || {};
     const safeSource = normalizePosixPath(targetPath);
-    if (isCriticalSystemPath(safeSource)) {
+    if (isCriticalOrSymlinkProtected(safeSource)) {
       return res.status(403).json({ error: 'Cannot rename protected system path.' });
     }
     const safeName = validateSingleFileName(newName);
     const destPath = path.posix.join(path.posix.dirname(safeSource), safeName);
-    if (isCriticalSystemPath(destPath)) {
+    if (isCriticalOrSymlinkProtected(destPath)) {
       return res.status(403).json({ error: 'Destination conflicts with protected system path.' });
     }
     fs.renameSync(safeSource, destPath);
@@ -2007,7 +2214,7 @@ app.delete('/api/files', requireAuth, (req, res) => {
   try {
     const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
     const safeTarget = normalizePosixPath(rawPath);
-    if (isCriticalSystemPath(safeTarget)) {
+    if (isCriticalOrSymlinkProtected(safeTarget)) {
       return res.status(403).json({ error: `Refusing to delete protected system path: ${safeTarget}` });
     }
     fs.rmSync(safeTarget, { recursive: true, force: false });
@@ -2026,7 +2233,7 @@ app.post('/api/files/upload', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'dataBase64 payload is required.' });
     }
     const targetPath = path.posix.join(safeDir, safeFile);
-    if (isCriticalSystemPath(targetPath)) {
+    if (isCriticalOrSymlinkProtected(targetPath)) {
       return res.status(403).json({ error: 'Cannot write directly inside protected system path.' });
     }
     const buffer = Buffer.from(dataBase64, 'base64');
@@ -2041,6 +2248,9 @@ app.get('/api/files/download', requireAuth, (req, res) => {
   try {
     const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
     const safeTarget = normalizePosixPath(rawPath);
+    if (isCriticalOrSymlinkProtected(safeTarget)) {
+      return res.status(403).json({ error: 'Cannot download protected system files.' });
+    }
     const stat = fs.statSync(safeTarget);
     if (stat.isDirectory()) {
       return res.status(400).json({ error: 'Cannot download a directory directly.' });
@@ -2092,14 +2302,14 @@ app.post('/api/shares', requireAuth, async (req, res) => {
     const { shareName, folderPath, readOnly, guestOk, comment, smbPassword } = req.body || {};
     const safeName = validateSmbShareName(shareName || '');
     const safePath = normalizePosixPath(folderPath || '');
-    if (isCriticalSystemPath(safePath)) {
+    if (isCriticalOrSymlinkProtected(safePath)) {
       return res.status(403).json({ error: 'Cannot share a protected OS system path over SMB.' });
     }
     if (!fs.existsSync(safePath) || !fs.statSync(safePath).isDirectory()) {
       return res.status(400).json({ error: 'Selected folder does not exist.' });
     }
 
-    // Install samba if missing
+    // Require Samba to be pre-installed instead of running blocking apt-get in an HTTP request
     let hasSmbd = false;
     try {
       await execFileAsync('which', ['smbd'], { timeout: 2000 });
@@ -2108,14 +2318,17 @@ app.post('/api/shares', requireAuth, async (req, res) => {
       hasSmbd = false;
     }
     if (!hasSmbd) {
-      await execFileAsync('apt-get', ['update', '-y'], { timeout: 120000 });
-      await execFileAsync('apt-get', ['install', '-y', 'samba'], {
-        timeout: 180000,
-        env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' },
+      return res.status(503).json({
+        error: 'Samba (smbd) is not installed on this server. Install it with: sudo apt-get install -y samba',
       });
     }
 
-    if (typeof smbPassword === 'string' && smbPassword.length >= 4) {
+    if (typeof smbPassword === 'string' && smbPassword.length > 0) {
+      if (smbPassword.length < 4 || /[\r\n\0]/.test(smbPassword)) {
+        return res.status(400).json({
+          error: 'SMB password must be at least 4 characters and cannot contain newlines.',
+        });
+      }
       // Ensure dedicated non-login samba user exists, then update smbpasswd safely via stdin
       try {
         await execFileAsync('id', ['aether'], { timeout: 2000 });
@@ -2125,6 +2338,7 @@ app.post('/api/shares', requireAuth, async (req, res) => {
       await new Promise((resolve, reject) => {
         const proc = spawn('smbpasswd', ['-s', '-a', 'aether']);
         proc.on('error', reject);
+        proc.stdin.on('error', reject);
         proc.on('exit', (code) =>
           code === 0 ? resolve() : reject(new Error(`smbpasswd exited with ${code}`)),
         );
@@ -2144,10 +2358,29 @@ app.post('/api/shares', requireAuth, async (req, res) => {
       guestOk: Boolean(guestOk),
       comment: typeof comment === 'string' ? comment : `AetherOS share (${safeName})`,
     });
-    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
 
-    await execFileAsync('systemctl', ['enable', '--now', 'smbd'], { timeout: 10000 });
-    await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
+    const tmpConf = path.join(os.tmpdir(), `aetheros-smb-${process.pid}-${crypto.randomBytes(6).toString('hex')}.conf`);
+    fs.writeFileSync(tmpConf, nextConf, { mode: 0o644 });
+    try {
+      await execFileAsync('testparm', ['-s', tmpConf], { timeout: 5000 });
+    } catch (testErr) {
+      fs.rmSync(tmpConf, { force: true });
+      return res.status(400).json({ error: `Invalid Samba configuration: ${testErr.message}` });
+    }
+    fs.rmSync(tmpConf, { force: true });
+
+    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    try {
+      await execFileAsync('systemctl', ['enable', '--now', 'smbd'], { timeout: 10000 });
+      await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
+    } catch (svcErr) {
+      try {
+        fs.writeFileSync(SMB_CONF_PATH, existingConf, 'utf8');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw svcErr;
+    }
 
     const netIfaces = await si.networkInterfaces();
     const serverIp = getPrimaryIpAddress(netIfaces);
@@ -2413,13 +2646,13 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
 
   try {
     const settings = getSettings();
-    const rawRepo = req.body?.repo || settings.githubRepo || process.env.GITHUB_REPO || '';
+    const rawRepo = settings.githubRepo || process.env.GITHUB_REPO || '';
     const repo = normalizeGithubRepo(rawRepo);
     if (!repo) {
-      emit('error', 'GitHub repository (owner/repo) is not configured.', { done: true, error: true });
+      emit('error', 'GitHub repository (owner/repo) is not configured in System Settings.', { done: true, error: true });
       return res.end();
     }
-    const branch = validateGithubBranch(req.body?.branch || settings.githubBranch || 'main');
+    const branch = validateGithubBranch(settings.githubBranch || process.env.GITHUB_BRANCH || 'main');
 
     emit('pulling', 'Pulling latest changes from GitHub...');
     let newCommit = '';
@@ -2469,25 +2702,31 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
             '-a',
             '--delete',
             '--exclude',
-            '.env',
-            '--exclude',
-            '.admin-hash',
-            '--exclude',
-            '.git-commit',
-            '--exclude',
-            'apps',
-            '--exclude',
-            'backups',
-            '--exclude',
-            'app-overrides.json',
-            '--exclude',
-            'settings.json',
-            '--exclude',
             'node_modules',
             '--exclude',
             'backend/node_modules',
             '--exclude',
             'dist',
+            '--exclude',
+            '.git',
+            '--exclude',
+            '.git-commit',
+            '--exclude',
+            '.playwright-cli',
+            '--exclude',
+            '.env',
+            '--exclude',
+            '.admin-hash',
+            '--exclude',
+            '.sessions.json',
+            '--exclude',
+            'app-overrides.json',
+            '--exclude',
+            'settings.json',
+            '--exclude',
+            'apps',
+            '--exclude',
+            'backups',
             `${extractDir}/`,
             `${ROOT_DIR}/`,
           ],
@@ -2499,10 +2738,24 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
     }
 
     emit('installing', 'Installing dependencies...');
-    await execFileAsync('npm', ['install', '--legacy-peer-deps'], {
-      cwd: ROOT_DIR,
-      timeout: 300000,
-    });
+    let usedBun = false;
+    if (fs.existsSync(path.join(ROOT_DIR, 'bun.lock'))) {
+      try {
+        await execFileAsync('bun', ['install', '--frozen-lockfile'], {
+          cwd: ROOT_DIR,
+          timeout: 300000,
+        });
+        usedBun = true;
+      } catch {
+        usedBun = false;
+      }
+    }
+    if (!usedBun) {
+      await execFileAsync('npm', ['install', '--legacy-peer-deps'], {
+        cwd: ROOT_DIR,
+        timeout: 300000,
+      });
+    }
     if (fs.existsSync(path.join(ROOT_DIR, 'backend/package.json'))) {
       await execFileAsync(
         'npm',
@@ -2690,6 +2943,7 @@ app.post('/api/settings/password', requireAuth, (req, res) => {
     activeSessions.clear();
     saveAdminPasswordHash(newPassword, { SESSION_SECRET: nextSecret });
     const freshToken = signSessionToken();
+    persistSessionsSoon();
     setSessionCookie(req, res, freshToken);
 
     return res.json({
@@ -3057,13 +3311,26 @@ wss.on('connection', (ws, cookieToken = '') => {
           }
         });
       } catch {
-        // Fallback if node-pty native addon is unavailable
-        const child = spawn(cmd, mode === 'container' ? args : ['-i'], {
+        // Fallback if node-pty native addon is unavailable (never pass -t without a PTY)
+        const fallbackArgs =
+          mode === 'container'
+            ? args.map((arg) => (arg === '-it' ? '-i' : arg))
+            : ['-i'];
+        const child = spawn(cmd, fallbackArgs, {
           cwd: ROOT_DIR,
           env: { ...process.env, TERM: 'xterm-256color' },
         });
         termHandle = child;
         isPty = false;
+        child.on('error', (err) => {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'error', message: `Failed to start shell: ${err.message}` }));
+            ws.close();
+          }
+        });
+        child.stdin.on('error', () => {
+          // Ignore broken pipe writes after shell exits
+        });
         child.stdout.on('data', (d) => {
           if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'output', data: d.toString('utf8') }));
         });
@@ -3084,8 +3351,12 @@ wss.on('connection', (ws, cookieToken = '') => {
     if (!termHandle) return;
     if (msg?.type === 'input' && typeof msg.data === 'string') {
       if (isPty) {
-        termHandle.write(msg.data);
-      } else {
+        try {
+          termHandle.write(msg.data);
+        } catch {
+          // Ignore write race on closing PTY
+        }
+      } else if (termHandle.stdin && !termHandle.stdin.destroyed && termHandle.stdin.writable) {
         termHandle.stdin.write(msg.data);
       }
     } else if (msg?.type === 'resize' && isPty) {

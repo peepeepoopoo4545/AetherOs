@@ -262,6 +262,247 @@
   --lg-shadow-pill: none;
 }
 
+/* ===========================================================
+   UI Style 5: Zen Minimal (Quiet & Simplified Cards)
+   =========================================================== */
+:root[data-ui-style="zen-minimal"] {
+  --md-surface: #0e0f11;
+  --md-outline-variant: rgba(255, 255, 255, 0.08);
+  --md-on-surface: #ededef;
+  --md-on-surface-variant: #9698a0;
+  --ui-bg-base: #0e0f11;
+  --ui-wallpaper-opacity: 0;
+  --ui-ambient-opacity: 0;
+  --ui-scrim: linear-gradient(to bottom, #0e0f11, #0e0f11);
+  --ui-card-radius: 12px;
+  --ui-control-radius: 8px;
+  --ui-bar-radius: 0px;
+  --ui-bar-margin: 0px;
+  --ui-blur-card: none;
+  --ui-blur-bar: none;
+  --ui-blur-dock: none;
+  --ui-blur-sheet: none;
+  --ui-specular-opacity: 0;
+  --ui-meter-glow: none;
+  --ui-meter-radius: 9999px;
+
+  --lg-surface: #141518;
+  --lg-surface-hover: #191a1f;
+  --lg-surface-bar: #0e0f11;
+  --lg-surface-dock: #141518;
+  --lg-surface-sheet: #131417;
+  --lg-surface-popover: #18191e;
+  --lg-surface-btn: #1c1d22;
+  --lg-surface-btn-hover: #25272d;
+  --lg-surface-accent-btn: #ededef;
+  --lg-border-accent-btn: transparent;
+  --lg-color-accent-btn: #0e0f11;
+  --lg-shadow-accent-btn: none;
+  --lg-surface-icon-well: #1b1c21;
+  --lg-border: rgba(255, 255, 255, 0.08);
+  --lg-border-strong: rgba(255, 255, 255, 0.16);
+  --lg-shadow-card: none;
+  --lg-shadow-elevated: 0 18px 42px -18px rgba(0, 0, 0, 0.72);
+  --lg-shadow-pill: none;
+}
+
+/* ===========================================================
+   UI Style 6: Monolith Quiet (Zero-Chrome Index List)
+   =========================================================== */
+:root[data-ui-style="mono-list"] {
+  --md-surface: #090a0c;
+  --md-outline-variant: rgba(255, 255, 255, 0.07);
+  --md-on-surface: #f4f4f6;
+  --md-on-surface-variant: #8e9099;
+  --ui-bg-base: #090a0c;
+  --ui-wallpaper-opacity: 0;
+  --ui-ambient-opacity: 0;
+  --ui-scrim: linear-gradient(to bottom, #090a0c, #090a0c);
+  --ui-card-radius: 6px;
+  --ui-control-radius: 6px;
+  --ui-bar-radius: 0px;
+  --ui-bar-margin: 0px;
+  --ui-blur-card: none;
+  --ui-blur-bar: none;
+  --ui-blur-dock: none;
+  --ui-blur-sheet: none;
+  --ui-specular-opacity: 0;
+  --ui-meter-glow: none;
+  --ui-meter-radius: 2px;
+
+  --lg-surface: transparent;
+  --lg-surface-hover: rgba(255, 255, 255, 0.035);
+  --lg-surface-bar: #090a0c;
+  --lg-surface-dock: #101115;
+  --lg-surface-sheet: #101114;
+  --lg-surface-popover: #14151a;
+  --lg-surface-btn: rgba(255, 255, 255, 0.06);
+  --lg-surface-btn-hover: rgba(255, 255, 255, 0.11);
+  --lg-surface-accent-btn: #f4f4f6;
+  --lg-border-accent-btn: transparent;
+  --lg-color-accent-btn: #090a0c;
+  --lg-shadow-accent-btn: none;
+  --lg-surface-icon-well: #15161b;
+  --lg-border: rgba(255, 255, 255, 0.08);
+  --lg-border-strong: rgba(255, 255, 255, 0.16);
+  --lg-shadow-card: none;
+  --lg-shadow-elevated: 0 20px 44px -18px rgba(0, 0, 0, 0.8);
+  --lg-shadow-pill: none;
+}
+
+/* ===========================================================
+   UI Style 7: Bento Studio (Modular Feature-Rich Bento)
+   =========================================================== */
+:root[data-ui-style="bento-studio"] {
+  --md-surface: #0a0e17;
+  --md-outline-variant: rgba(205, 220, 255, 0.13);
+  --md-on-surface: #f2f5fc;
+  --md-on-surface-variant: #9fabc4;
+  --ui-bg-base: #0a0e17;
+  --ui-wallpaper-opacity: 0.28;
+  --ui-ambient-opacity: 0.22;
+  --ui-scrim: linear-gradient(
+    145deg,
+    rgba(10, 14, 23, 0.82) 0%,
+    rgba(12, 18, 30, 0.86) 55%,
+    rgba(8, 11, 18, 0.92) 100%
+  );
+  --ui-card-radius: 22px;
+  --ui-control-radius: 12px;
+  --ui-bar-radius: 18px;
+  --ui-bar-margin: 0.75rem;
+  --ui-blur-card: blur(20px) saturate(155%);
+  --ui-blur-bar: blur(24px) saturate(165%);
+  --ui-blur-dock: blur(28px) saturate(170%);
+  --ui-blur-sheet: blur(30px) saturate(160%);
+  --ui-specular-opacity: 0.48;
+  --ui-meter-glow: 0 0 10px rgba(var(--lg-accent-rgb), 0.35);
+  --ui-meter-radius: 9999px;
+
+  --lg-surface: linear-gradient(
+    160deg,
+    rgba(24, 32, 48, 0.78) 0%,
+    rgba(16, 22, 34, 0.84) 100%
+  );
+  --lg-surface-hover: linear-gradient(
+    160deg,
+    rgba(30, 40, 60, 0.84) 0%,
+    rgba(20, 27, 42, 0.9) 100%
+  );
+  --lg-surface-bar: rgba(15, 21, 34, 0.84);
+  --lg-surface-dock: rgba(16, 22, 36, 0.88);
+  --lg-surface-sheet: rgba(14, 19, 30, 0.94);
+  --lg-surface-popover: rgba(20, 27, 42, 0.96);
+  --lg-surface-btn: rgba(255, 255, 255, 0.085);
+  --lg-surface-btn-hover: rgba(255, 255, 255, 0.14);
+  --lg-surface-accent-btn: linear-gradient(
+    180deg,
+    rgba(var(--lg-accent-rgb), 0.38) 0%,
+    rgba(var(--lg-accent-rgb), 0.24) 100%
+  );
+  --lg-border-accent-btn: rgba(var(--lg-accent-rgb), 0.5);
+  --lg-color-accent-btn: #f4f7ff;
+  --lg-shadow-accent-btn: 0 6px 18px -8px rgba(var(--lg-accent-rgb), 0.42);
+  --lg-surface-icon-well: rgba(255, 255, 255, 0.09);
+  --lg-border: rgba(205, 220, 255, 0.14);
+  --lg-border-strong: rgba(205, 220, 255, 0.24);
+  --lg-shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 16px 36px -20px rgba(0, 0, 0, 0.65);
+  --lg-shadow-elevated:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 24px 56px -20px rgba(0, 0, 0, 0.78);
+  --lg-shadow-pill: none;
+}
+
+/* ===========================================================
+   UI Style 8: Command Center (NOC Sidebar & Live Controls)
+   =========================================================== */
+:root[data-ui-style="command-center"] {
+  --md-surface: #070a0f;
+  --md-outline-variant: rgba(176, 200, 232, 0.12);
+  --md-on-surface: #eef3fb;
+  --md-on-surface-variant: #95a4bd;
+  --ui-bg-base: #070a0f;
+  --ui-wallpaper-opacity: 0;
+  --ui-ambient-opacity: 0.09;
+  --ui-scrim: linear-gradient(to bottom, rgba(7, 10, 15, 0.96), rgba(7, 10, 15, 0.98));
+  --ui-card-radius: 10px;
+  --ui-control-radius: 7px;
+  --ui-bar-radius: 0px;
+  --ui-bar-margin: 0px;
+  --ui-blur-card: none;
+  --ui-blur-bar: none;
+  --ui-blur-dock: blur(12px);
+  --ui-blur-sheet: none;
+  --ui-specular-opacity: 0;
+  --ui-meter-glow: none;
+  --ui-meter-radius: 2px;
+
+  --lg-surface: #0e131c;
+  --lg-surface-hover: #131a26;
+  --lg-surface-bar: #0b0f17;
+  --lg-surface-dock: #0e131c;
+  --lg-surface-sheet: #0c1018;
+  --lg-surface-popover: #111824;
+  --lg-surface-btn: #151c29;
+  --lg-surface-btn-hover: #1d2638;
+  --lg-surface-accent-btn: var(--md-primary);
+  --lg-border-accent-btn: transparent;
+  --lg-color-accent-btn: var(--md-on-primary);
+  --lg-shadow-accent-btn: none;
+  --lg-surface-icon-well: #151d2a;
+  --lg-border: rgba(176, 200, 232, 0.13);
+  --lg-border-strong: rgba(176, 200, 232, 0.24);
+  --lg-shadow-card: none;
+  --lg-shadow-elevated: 0 22px 54px -18px rgba(0, 0, 0, 0.88);
+  --lg-shadow-pill: none;
+}
+
+/* ===========================================================
+   UI Style 9: Terminal Ops (High-Density Sysadmin Matrix)
+   =========================================================== */
+:root[data-ui-style="terminal-ops"] {
+  --md-surface: #060809;
+  --md-outline-variant: rgba(210, 226, 236, 0.12);
+  --md-on-surface: #ecf2f5;
+  --md-on-surface-variant: #8f9ea8;
+  --ui-bg-base: #060809;
+  --ui-wallpaper-opacity: 0;
+  --ui-ambient-opacity: 0;
+  --ui-scrim: linear-gradient(to bottom, #060809, #060809);
+  --ui-card-radius: 4px;
+  --ui-control-radius: 4px;
+  --ui-bar-radius: 0px;
+  --ui-bar-margin: 0px;
+  --ui-blur-card: none;
+  --ui-blur-bar: none;
+  --ui-blur-dock: none;
+  --ui-blur-sheet: none;
+  --ui-specular-opacity: 0;
+  --ui-meter-glow: none;
+  --ui-meter-radius: 1px;
+
+  --lg-surface: #0b0f11;
+  --lg-surface-hover: #10161a;
+  --lg-surface-bar: #080b0d;
+  --lg-surface-dock: #0b0f11;
+  --lg-surface-sheet: #0b0f11;
+  --lg-surface-popover: #101519;
+  --lg-surface-btn: #141a1e;
+  --lg-surface-btn-hover: #1d252b;
+  --lg-surface-accent-btn: var(--md-primary);
+  --lg-border-accent-btn: transparent;
+  --lg-color-accent-btn: var(--md-on-primary);
+  --lg-shadow-accent-btn: none;
+  --lg-surface-icon-well: #12181c;
+  --lg-border: rgba(210, 226, 236, 0.13);
+  --lg-border-strong: rgba(210, 226, 236, 0.26);
+  --lg-shadow-card: none;
+  --lg-shadow-elevated: 0 22px 54px -18px rgba(0, 0, 0, 0.9);
+  --lg-shadow-pill: none;
+}
+
 @theme {
   --font-display: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-sans: "DM Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -354,7 +595,11 @@
   }
 
   :root[data-ui-style="material-you"] .liquid-glass-bar,
-  :root[data-ui-style="obsidian"] .liquid-glass-bar {
+  :root[data-ui-style="obsidian"] .liquid-glass-bar,
+  :root[data-ui-style="zen-minimal"] .liquid-glass-bar,
+  :root[data-ui-style="mono-list"] .liquid-glass-bar,
+  :root[data-ui-style="command-center"] .liquid-glass-bar,
+  :root[data-ui-style="terminal-ops"] .liquid-glass-bar {
     border-top: 0;
     border-left: 0;
     border-right: 0;

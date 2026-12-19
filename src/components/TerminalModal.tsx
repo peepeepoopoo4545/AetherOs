@@ -215,15 +215,19 @@ export function TerminalModal({
           rows: term.rows || 28,
         }),
       );
-      setConnState('connected');
-      setStatusMessage(mode === 'container' ? `Attached to ${containerName || containerId}` : 'Live Host Shell');
-      term.focus();
+      setStatusMessage('Verifying session...');
     };
 
     ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(String(event.data));
-        if (msg.type === 'output' && typeof msg.data === 'string') {
+        if (msg.type === 'ready') {
+          setConnState('connected');
+          setStatusMessage(
+            mode === 'container' ? `Attached to ${containerName || containerId}` : 'Live Host Shell',
+          );
+          term.focus();
+        } else if (msg.type === 'output' && typeof msg.data === 'string') {
           term.write(msg.data);
         } else if (msg.type === 'error') {
           setConnState('error');

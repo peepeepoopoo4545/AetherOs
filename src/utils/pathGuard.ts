@@ -6,15 +6,19 @@ const CRITICAL_SYSTEM_PATHS = new Set([
   '/etc',
   '/home',
   '/lib',
+  '/lib32',
   '/lib64',
   '/media',
   '/mnt',
   '/opt',
   '/opt/server-os',
+  '/opt/server-os/apps',
+  '/opt/server-os/backups',
   '/proc',
   '/root',
   '/run',
   '/sbin',
+  '/snap',
   '/srv',
   '/sys',
   '/tmp',
@@ -22,16 +26,48 @@ const CRITICAL_SYSTEM_PATHS = new Set([
   '/var',
 ]);
 
+const PROTECTED_PREFIXES = [
+  '/bin/',
+  '/boot/',
+  '/dev/',
+  '/etc/',
+  '/lib/',
+  '/lib32/',
+  '/lib64/',
+  '/proc/',
+  '/root/',
+  '/run/',
+  '/sbin/',
+  '/snap/',
+  '/sys/',
+  '/tmp/',
+  '/usr/',
+  '/var/',
+];
+
+const SERVER_OS_ALLOWED_PREFIXES = [
+  '/opt/server-os/apps/',
+  '/opt/server-os/backups/',
+];
+
+const HOME_SENSITIVE_RE =
+  /^\/home\/[^/]+\/(?:\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.config\/gcloud|\.env(?:\..+)?|\.bashrc|\.profile|\.bash_profile|\.bash_history|\.zshrc|\.netrc)(?:\/|$)/i;
+
 const SYSTEM_UNMOUNT_BLOCKLIST = new Set([
   '/',
   '/boot',
   '/boot/efi',
+  '/dev',
   '/etc',
-  '/usr',
-  '/var',
+  '/home',
   '/opt',
   '/opt/server-os',
-  '/home',
+  '/proc',
+  '/run',
+  '/sys',
+  '/tmp',
+  '/usr',
+  '/var',
 ]);
 
 const BLOCK_DEVICE_REGEX =
@@ -66,19 +102,16 @@ export function isCriticalSystemPath(rawPath: string): boolean {
   const normalized = normalizePosixPath(rawPath);
   if (CRITICAL_SYSTEM_PATHS.has(normalized)) return true;
 
-  const protectedPrefixes = [
-    '/bin/',
-    '/boot/',
-    '/dev/',
-    '/etc/',
-    '/lib/',
-    '/lib64/',
-    '/proc/',
-    '/sbin/',
-    '/sys/',
-    '/usr/',
-  ];
-  return protectedPrefixes.some((prefix) => normalized.startsWith(prefix));
+  if (normalized.startsWith('/opt/server-os/')) {
+    const inAllowedServerOsSubdir = SERVER_OS_ALLOWED_PREFIXES.some((prefix) =>
+      normalized.startsWith(prefix),
+    );
+    if (!inAllowedServerOsSubdir) return true;
+  }
+
+  if (HOME_SENSITIVE_RE.test(normalized)) return true;
+
+  return PROTECTED_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
 
 export function validateSingleFileName(name: string): string {
@@ -130,7 +163,7 @@ export function buildSafeMountPoint(labelOrDevice: string): string {
 export function isSystemMountProtected(mountPoint: string): boolean {
   if (typeof mountPoint !== 'string') return true;
   const trimmed = mountPoint.trim();
-  if (!trimmed || !trimmed.startsWith('/') || trimmed.includes('\0')) {
+  if (!trimmed || trimmed.toUpperCase() === '[SWAP]' || !trimmed.startsWith('/') || trimmed.includes('\0')) {
     return true;
   }
   const normalized = normalizePosixPath(trimmed);

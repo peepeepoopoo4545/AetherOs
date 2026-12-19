@@ -16,16 +16,25 @@ test('normalizePosixPath resolves traversal segments safely', () => {
   assert.throws(() => normalizePosixPath('/mnt/pool\0bad'), /Invalid/);
 });
 
-test('isCriticalSystemPath protects root and OS directories while allowing user storage', () => {
+test('isCriticalSystemPath protects root, OS subdirectories, and server internals while allowing user storage', () => {
   assert.equal(isCriticalSystemPath('/'), true);
   assert.equal(isCriticalSystemPath('/etc'), true);
   assert.equal(isCriticalSystemPath('/etc/passwd'), true);
   assert.equal(isCriticalSystemPath('/usr/bin'), true);
   assert.equal(isCriticalSystemPath('/opt/server-os'), true);
+  assert.equal(isCriticalSystemPath('/opt/server-os/.env'), true);
+  assert.equal(isCriticalSystemPath('/opt/server-os/.admin-hash'), true);
+  assert.equal(isCriticalSystemPath('/opt/server-os/backend/server.js'), true);
+  assert.equal(isCriticalSystemPath('/var/lib/docker'), true);
+  assert.equal(isCriticalSystemPath('/root/.ssh'), true);
+  assert.equal(isCriticalSystemPath('/run/docker.sock'), true);
+  assert.equal(isCriticalSystemPath('/tmp/foo'), true);
+  assert.equal(isCriticalSystemPath('/home/ubuntu/.ssh/id_rsa'), true);
   assert.equal(isCriticalSystemPath('/mnt'), true);
 
   assert.equal(isCriticalSystemPath('/mnt/pool/movies/clip.mkv'), false);
   assert.equal(isCriticalSystemPath('/opt/server-os/apps/jellyfin'), false);
+  assert.equal(isCriticalSystemPath('/opt/server-os/backups/test.tar.gz'), false);
   assert.equal(isCriticalSystemPath('/home/ubuntu/notes.txt'), false);
 });
 

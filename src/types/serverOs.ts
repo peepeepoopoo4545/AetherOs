@@ -4,7 +4,16 @@ export type GpuVendor = 'nvidia' | 'intel' | 'amd' | 'none';
 
 export type MaterialAccentKey = 'lavender' | 'sage' | 'ocean' | 'terracotta';
 
-export type UiStyleKey = 'liquid-glass' | 'material-you' | 'obsidian' | 'nordic';
+export type UiStyleKey =
+  | 'zen-minimal'
+  | 'mono-list'
+  | 'liquid-glass'
+  | 'material-you'
+  | 'obsidian'
+  | 'nordic'
+  | 'bento-studio'
+  | 'command-center'
+  | 'terminal-ops';
 
 export interface GpuMetrics {
   available: boolean;
@@ -67,6 +76,7 @@ export interface EnvVarItem {
   key: string;
   value: string;
   sensitive?: boolean;
+  redacted?: boolean;
 }
 
 export interface AppOverride {

@@ -2,15 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppFilterMode, AppLauncherGrid } from './components/AppLauncherGrid';
 import { AppStoreModal } from './components/AppStoreModal';
 import { AuthModal } from './components/AuthModal';
+import { BentoDashboard } from './components/BentoDashboard';
 import { BottomDock } from './components/BottomDock';
+import { CommandCenterDashboard } from './components/CommandCenterDashboard';
 import { ContainerDrawer } from './components/ContainerDrawer';
 import { FileExplorerModal } from './components/FileExplorerModal';
+import { MinimalDashboard } from './components/MinimalDashboard';
 import { PowerConfirmModal } from './components/PowerConfirmModal';
 import { SetupWizard } from './components/SetupWizard';
 import { SettingsTabKey, SystemSettingsModal } from './components/SystemSettingsModal';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { TelemetryGrid } from './components/TelemetryGrid';
 import { TerminalModal } from './components/TerminalModal';
+import { TerminalOpsDashboard } from './components/TerminalOpsDashboard';
 import { TopStatusBar } from './components/TopStatusBar';
 import { WebUiPreviewModal } from './components/WebUiPreviewModal';
 import { INITIAL_MOCK_APPS, INITIAL_MOCK_STATS } from './data/appCatalog';
@@ -18,6 +22,7 @@ import {
   createAppBackup,
   fetchAppLogs,
   fetchAuthStatus,
+  fetchDrives,
   fetchInstalledApps,
   fetchSystemSettings,
   fetchSystemStats,
@@ -118,6 +123,7 @@ export default function App() {
   const [versionInfo, setVersionInfo] = useState<SystemVersionInfo | null>(null);
   const [defaultGpuForNewApps, setDefaultGpuForNewApps] = useState(true);
   const [autoLockMinutes, setAutoLockMinutes] = useState(0);
+  const [appsBaseDir, setAppsBaseDir] = useState('/opt/server-os/apps');
 
   const catalog = getCatalogTemplates();
 
@@ -179,6 +185,11 @@ export default function App() {
       setApps(nextApps);
       setApiError(null);
       fetchSystemSettings().then(applySettingsSnapshot).catch(() => {});
+      fetchDrives()
+        .then((d) => {
+          if (d?.appsBaseDir) setAppsBaseDir(d.appsBaseDir);
+        })
+        .catch(() => {});
       checkUpdates();
     } catch (err) {
       const status = (err as Error & { status?: number })?.status;
@@ -376,6 +387,9 @@ export default function App() {
     if (result.accentKey in MATERIAL_ACCENTS) {
       setAccentKey(result.accentKey);
     }
+    if (result.appsBaseDir) {
+      setAppsBaseDir(result.appsBaseDir);
+    }
     setDefaultGpuForNewApps(Boolean(result.defaultGpuForNewApps));
     setSetupPreviewOpen(false);
     setAuthModalOpen(false);
@@ -442,50 +456,145 @@ export default function App() {
           onOpenUpdates={() => openSettingsTab('updates')}
         />
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-8 px-4 pb-28 pt-6 sm:px-6">
-          {apiError && (
-            <div
-              role="alert"
-              className="liquid-glass flex items-center justify-between gap-4 rounded-2xl border border-[#FFB4AB]/40 bg-[#4A1C22]/55 px-4 py-3 text-xs text-[#FFDAD6]"
-            >
-              <span>{apiError}</span>
-              <button
-                type="button"
-                onClick={refreshWorkspace}
-                className="liquid-glass-btn rounded-full px-3.5 py-1 text-xs font-medium text-[#FFDAD6] cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          )}
+        {(() => {
+          const layout = UI_STYLES[uiStyle]?.layout || 'standard';
+          const openContainerShell = (app: InstalledApp) =>
+            setTerminalState({
+              open: true,
+              mode: 'container',
+              containerId: app.id,
+              containerName: app.name,
+            });
+          const mainPadding =
+            layout === 'command'
+              ? 'mx-auto w-full max-w-[1440px] flex-1 space-y-6 px-4 pb-24 pt-5 sm:px-6 lg:pb-10'
+              : layout === 'matrix'
+                ? 'mx-auto w-full max-w-[1440px] flex-1 space-y-4 px-4 pb-28 pt-4 sm:px-5'
+                : 'mx-auto w-full max-w-[1440px] flex-1 space-y-8 px-4 pb-28 pt-6 sm:px-6';
 
-          <TelemetryGrid stats={stats} />
-
-          {loadingInitial ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {[0, 1, 2].map((idx) => (
+          return (
+            <main className={mainPadding}>
+              {apiError && (
                 <div
-                  key={idx}
-                  className="liquid-glass h-44 animate-pulse rounded-[28px]"
+                  role="alert"
+                  className="liquid-glass flex items-center justify-between gap-4 rounded-2xl border border-[#FFB4AB]/40 bg-[#4A1C22]/55 px-4 py-3 text-xs text-[#FFDAD6]"
+                >
+                  <span>{apiError}</span>
+                  <button
+                    type="button"
+                    onClick={refreshWorkspace}
+                    className="liquid-glass-btn rounded-full px-3.5 py-1 text-xs font-medium text-[#FFDAD6] cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {loadingInitial ? (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {[0, 1, 2].map((idx) => (
+                    <div
+                      key={idx}
+                      className="liquid-glass h-44 animate-pulse rounded-[var(--ui-card-radius)]"
+                    />
+                  ))}
+                </div>
+              ) : layout === 'minimal-grid' || layout === 'minimal-list' ? (
+                <MinimalDashboard
+                  variant={layout === 'minimal-list' ? 'mono-list' : 'zen-minimal'}
+                  stats={stats}
+                  apps={apps}
+                  searchQuery={searchQuery}
+                  filterMode={filterMode}
+                  isMockMode={IS_MOCK_MODE}
+                  onSearchChange={setSearchQuery}
+                  onFilterChange={setFilterMode}
+                  onSelectApp={(app) => setSelectedAppId(app.id)}
+                  onOpenStore={() => setStoreOpen(true)}
+                  onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
                 />
-              ))}
-            </div>
-          ) : (
-            <AppLauncherGrid
-              apps={apps}
-              searchQuery={searchQuery}
-              filterMode={filterMode}
-              onSearchChange={setSearchQuery}
-              onFilterChange={setFilterMode}
-              onSelectApp={(app) => setSelectedAppId(app.id)}
-              onOpenStore={() => setStoreOpen(true)}
-              onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
-              isMockMode={IS_MOCK_MODE}
-            />
-          )}
-        </main>
+              ) : layout === 'bento' ? (
+                <BentoDashboard
+                  stats={stats}
+                  apps={apps}
+                  versionInfo={versionInfo}
+                  searchQuery={searchQuery}
+                  filterMode={filterMode}
+                  isMockMode={IS_MOCK_MODE}
+                  onSearchChange={setSearchQuery}
+                  onFilterChange={setFilterMode}
+                  onSelectApp={(app) => setSelectedAppId(app.id)}
+                  onOpenStore={() => setStoreOpen(true)}
+                  onOpenFiles={() => setFilesOpen(true)}
+                  onOpenTerminal={() => setTerminalState({ open: true, mode: 'host' })}
+                  onOpenLogs={handleOpenLogsFromDock}
+                  onOpenSettings={() => openSettingsTab('general')}
+                  onOpenUpdates={() => openSettingsTab('updates')}
+                  onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
+                  onContainerAction={handleContainerAction}
+                  onOpenContainerShell={openContainerShell}
+                />
+              ) : layout === 'command' ? (
+                <CommandCenterDashboard
+                  stats={stats}
+                  apps={apps}
+                  versionInfo={versionInfo}
+                  searchQuery={searchQuery}
+                  filterMode={filterMode}
+                  isMockMode={IS_MOCK_MODE}
+                  onSearchChange={setSearchQuery}
+                  onFilterChange={setFilterMode}
+                  onSelectApp={(app) => setSelectedAppId(app.id)}
+                  onOpenStore={() => setStoreOpen(true)}
+                  onOpenFiles={() => setFilesOpen(true)}
+                  onOpenTerminal={() => setTerminalState({ open: true, mode: 'host' })}
+                  onOpenLogs={handleOpenLogsFromDock}
+                  onOpenSettings={() => openSettingsTab('general')}
+                  onOpenUpdates={() => openSettingsTab('updates')}
+                  onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
+                  onContainerAction={handleContainerAction}
+                  onOpenContainerShell={openContainerShell}
+                />
+              ) : layout === 'matrix' ? (
+                <TerminalOpsDashboard
+                  stats={stats}
+                  apps={apps}
+                  searchQuery={searchQuery}
+                  filterMode={filterMode}
+                  isMockMode={IS_MOCK_MODE}
+                  onSearchChange={setSearchQuery}
+                  onFilterChange={setFilterMode}
+                  onSelectApp={(app) => setSelectedAppId(app.id)}
+                  onOpenStore={() => setStoreOpen(true)}
+                  onOpenFiles={() => setFilesOpen(true)}
+                  onOpenTerminal={() => setTerminalState({ open: true, mode: 'host' })}
+                  onOpenSettings={() => openSettingsTab('general')}
+                  onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
+                  onContainerAction={handleContainerAction}
+                  onOpenContainerShell={openContainerShell}
+                />
+              ) : (
+                <>
+                  <TelemetryGrid stats={stats} />
+                  <AppLauncherGrid
+                    apps={apps}
+                    searchQuery={searchQuery}
+                    filterMode={filterMode}
+                    onSearchChange={setSearchQuery}
+                    onFilterChange={setFilterMode}
+                    onSelectApp={(app) => setSelectedAppId(app.id)}
+                    onOpenStore={() => setStoreOpen(true)}
+                    onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
+                    isMockMode={IS_MOCK_MODE}
+                  />
+                </>
+              )}
+            </main>
+          );
+        })()}
 
         <BottomDock
+          className={UI_STYLES[uiStyle]?.layout === 'command' ? 'lg:hidden' : ''}
           activeFilter={filterMode}
           updateAvailable={Boolean(versionInfo?.updateAvailable)}
           onResetWorkspace={() => {
@@ -510,6 +619,7 @@ export default function App() {
         installedApps={apps}
         hostGpu={stats.gpu}
         defaultGpuForNewApps={defaultGpuForNewApps}
+        appsBaseDir={appsBaseDir}
         onClose={() => setStoreOpen(false)}
         onInstall={handleInstall}
       />

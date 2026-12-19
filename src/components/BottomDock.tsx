@@ -12,6 +12,7 @@ import { AppFilterMode } from './AppLauncherGrid';
 interface BottomDockProps {
   activeFilter: AppFilterMode;
   updateAvailable?: boolean;
+  className?: string;
   onResetWorkspace: () => void;
   onOpenStore: () => void;
   onOpenFiles: () => void;
@@ -24,6 +25,7 @@ interface BottomDockProps {
 export function BottomDock({
   activeFilter,
   updateAvailable,
+  className = '',
   onResetWorkspace,
   onOpenStore,
   onOpenFiles,
@@ -35,7 +37,7 @@ export function BottomDock({
   return (
     <nav
       aria-label="Workspace Dock"
-      className="fixed bottom-4 left-1/2 z-30 max-w-[calc(100vw-1rem)] -translate-x-1/2 px-1"
+      className={`fixed bottom-4 left-1/2 z-30 max-w-[calc(100vw-1rem)] -translate-x-1/2 px-1 ${className}`}
     >
       <div className="liquid-glass-dock flex items-center gap-0.5 overflow-x-auto px-1.5 py-1.5 sm:gap-1.5 sm:px-2.5 sm:py-2">
         <button

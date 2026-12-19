@@ -107,10 +107,14 @@ rsync -a --delete \
   --exclude backend/node_modules \
   --exclude dist \
   --exclude .git \
+  --exclude .git-commit \
   --exclude .playwright-cli \
   --exclude .env \
+  --exclude .admin-hash \
+  --exclude .sessions.json \
   --exclude app-overrides.json \
   --exclude settings.json \
+  --exclude apps \
   --exclude backups \
   "${SOURCE_DIR}/" "${INSTALL_DIR}/"
 
@@ -124,10 +128,16 @@ if command -v git >/dev/null 2>&1 && [[ -d "${SOURCE_DIR}/.git" ]]; then
     DETECTED_GITHUB_REPO="${BASH_REMATCH[1]}"
   fi
 fi
-echo "${INITIAL_COMMIT}" > "${INSTALL_DIR}/.git-commit"
+if [[ ! -f "${INSTALL_DIR}/.git-commit" ]] || [[ "${INITIAL_COMMIT}" != "initial" ]]; then
+  echo "${INITIAL_COMMIT}" > "${INSTALL_DIR}/.git-commit"
+fi
 
 cd "${INSTALL_DIR}"
-npm install --legacy-peer-deps
+if command -v bun >/dev/null 2>&1 && [[ -f "${INSTALL_DIR}/bun.lock" ]]; then
+  bun install --frozen-lockfile || npm install --legacy-peer-deps
+else
+  npm install --legacy-peer-deps
+fi
 if [[ -f "${INSTALL_DIR}/backend/package.json" ]]; then
   npm install --prefix "${INSTALL_DIR}/backend" --omit=dev --no-audit --no-fund
 fi
@@ -136,8 +146,12 @@ VITE_MOCK_MODE=false npm run build
 
 # Generate persistent .env if not already present (leaving ADMIN_PASSWORD blank for Setup Wizard)
 ENV_FILE="${INSTALL_DIR}/.env"
+HASH_FILE="${INSTALL_DIR}/.admin-hash"
 if [[ -f "${ENV_FILE}" ]]; then
-  if grep -qE '^ADMIN_PASSWORD=.+' "${ENV_FILE}"; then
+  if [[ -s "${HASH_FILE}" ]]; then
+    chmod 600 "${HASH_FILE}"
+    ADMIN_SETUP_STATUS="Preserved (existing admin password hash kept)"
+  elif grep -qE '^ADMIN_PASSWORD=.+' "${ENV_FILE}"; then
     ADMIN_SETUP_STATUS="Preserved (existing admin password kept)"
   else
     ADMIN_SETUP_STATUS="Pending — complete the First-Time Setup Wizard in your browser"
@@ -155,7 +169,12 @@ GITHUB_REPO=${DETECTED_GITHUB_REPO}
 GITHUB_BRANCH=main
 EOF
   chmod 600 "${ENV_FILE}"
-  ADMIN_SETUP_STATUS="Pending — complete the First-Time Setup Wizard in your browser"
+  if [[ -s "${HASH_FILE}" ]]; then
+    chmod 600 "${HASH_FILE}"
+    ADMIN_SETUP_STATUS="Preserved (existing admin password hash kept)"
+  else
+    ADMIN_SETUP_STATUS="Pending — complete the First-Time Setup Wizard in your browser"
+  fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -178,6 +197,15 @@ EnvironmentFile=${ENV_FILE}
 ExecStart=${NODE_BIN} ${INSTALL_DIR}/backend/server.js
 Restart=always
 RestartSec=5
+UMask=0077
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_SYS_BOOT CAP_AUDIT_WRITE CAP_KILL
 StandardOutput=journal
 StandardError=journal
 

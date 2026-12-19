@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 const CRITICAL_SYSTEM_PATHS = new Set([
@@ -8,15 +9,19 @@ const CRITICAL_SYSTEM_PATHS = new Set([
   '/etc',
   '/home',
   '/lib',
+  '/lib32',
   '/lib64',
   '/media',
   '/mnt',
   '/opt',
   '/opt/server-os',
+  '/opt/server-os/apps',
+  '/opt/server-os/backups',
   '/proc',
   '/root',
   '/run',
   '/sbin',
+  '/snap',
   '/srv',
   '/sys',
   '/tmp',
@@ -24,16 +29,48 @@ const CRITICAL_SYSTEM_PATHS = new Set([
   '/var',
 ]);
 
+const PROTECTED_PREFIXES = [
+  '/bin/',
+  '/boot/',
+  '/dev/',
+  '/etc/',
+  '/lib/',
+  '/lib32/',
+  '/lib64/',
+  '/proc/',
+  '/root/',
+  '/run/',
+  '/sbin/',
+  '/snap/',
+  '/sys/',
+  '/tmp/',
+  '/usr/',
+  '/var/',
+];
+
+const SERVER_OS_ALLOWED_PREFIXES = [
+  '/opt/server-os/apps/',
+  '/opt/server-os/backups/',
+];
+
+const HOME_SENSITIVE_RE =
+  /^\/home\/[^/]+\/(?:\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.config\/gcloud|\.env(?:\..+)?|\.bashrc|\.profile|\.bash_profile|\.bash_history|\.zshrc|\.netrc)(?:\/|$)/i;
+
 const SYSTEM_UNMOUNT_BLOCKLIST = new Set([
   '/',
   '/boot',
   '/boot/efi',
+  '/dev',
   '/etc',
-  '/usr',
-  '/var',
+  '/home',
   '/opt',
   '/opt/server-os',
-  '/home',
+  '/proc',
+  '/run',
+  '/sys',
+  '/tmp',
+  '/usr',
+  '/var',
 ]);
 
 const BLOCK_DEVICE_REGEX =
@@ -50,23 +87,50 @@ export function normalizePosixPath(rawPath) {
   return path.posix.resolve('/', trimmed);
 }
 
+/**
+ * Resolves symlinks for an absolute POSIX path, walking up to the nearest
+ * existing ancestor when the leaf does not exist yet (e.g. upload/mkdir).
+ */
+export function resolveCanonicalPath(rawPath) {
+  const normalized = normalizePosixPath(rawPath);
+  let probe = normalized;
+  const tail = [];
+
+  while (probe !== '/') {
+    try {
+      const real = fs.realpathSync(probe);
+      return tail.length > 0 ? path.posix.join(real, ...tail.reverse()) : real;
+    } catch {
+      tail.push(path.posix.basename(probe));
+      const parent = path.posix.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+  }
+  return normalized;
+}
+
 export function isCriticalSystemPath(rawPath) {
   const normalized = normalizePosixPath(rawPath);
   if (CRITICAL_SYSTEM_PATHS.has(normalized)) return true;
 
-  const protectedPrefixes = [
-    '/bin/',
-    '/boot/',
-    '/dev/',
-    '/etc/',
-    '/lib/',
-    '/lib64/',
-    '/proc/',
-    '/sbin/',
-    '/sys/',
-    '/usr/',
-  ];
-  return protectedPrefixes.some((prefix) => normalized.startsWith(prefix));
+  if (normalized.startsWith('/opt/server-os/')) {
+    const inAllowedServerOsSubdir = SERVER_OS_ALLOWED_PREFIXES.some((prefix) =>
+      normalized.startsWith(prefix),
+    );
+    if (!inAllowedServerOsSubdir) return true;
+  }
+
+  if (HOME_SENSITIVE_RE.test(normalized)) return true;
+
+  return PROTECTED_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+export function isCriticalOrSymlinkProtected(rawPath) {
+  const normalized = normalizePosixPath(rawPath);
+  if (isCriticalSystemPath(normalized)) return true;
+  const canonical = resolveCanonicalPath(normalized);
+  return isCriticalSystemPath(canonical);
 }
 
 export function validateSingleFileName(name) {
@@ -84,6 +148,12 @@ export function isPathStrictlyInside(targetDir, baseDir) {
   const resolvedTarget = path.resolve(targetDir);
   const resolvedBase = path.resolve(baseDir);
   return resolvedTarget !== resolvedBase && resolvedTarget.startsWith(resolvedBase + path.sep);
+}
+
+export function isCanonicalPathStrictlyInside(targetDir, baseDir) {
+  const realBase = resolveCanonicalPath(baseDir);
+  const realTarget = resolveCanonicalPath(targetDir);
+  return realTarget !== realBase && realTarget.startsWith(realBase + '/');
 }
 
 export function validateBlockDevicePath(devicePath) {
@@ -112,7 +182,7 @@ export function buildSafeMountPoint(labelOrDevice) {
 export function isSystemMountProtected(mountPoint) {
   if (typeof mountPoint !== 'string') return true;
   const trimmed = mountPoint.trim();
-  if (!trimmed || !trimmed.startsWith('/') || trimmed.includes('\0')) {
+  if (!trimmed || trimmed.toUpperCase() === '[SWAP]' || !trimmed.startsWith('/') || trimmed.includes('\0')) {
     return true;
   }
   const normalized = normalizePosixPath(trimmed);

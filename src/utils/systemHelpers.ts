@@ -30,6 +30,7 @@ export interface ParsedContainerStat {
 const HOSTNAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/;
 const TIMEZONE_RE = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/;
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
+const GITHUB_BRANCH_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 const UFW_SPEC_RE = /^(\d{1,5})(?:\/(tcp|udp))?$/i;
 const SMB_NAME_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 const CF_TOKEN_RE = /^[A-Za-z0-9+/=._-]{16,4096}$/;
@@ -138,6 +139,14 @@ export function normalizeGithubRepo(input: string): string {
   }
   if (!GITHUB_REPO_RE.test(clean) || clean.includes('..')) {
     throw new Error('GitHub repository must be in "owner/repo" format.');
+  }
+  return clean;
+}
+
+export function validateGithubBranch(input: string): string {
+  const clean = typeof input === 'string' && input.trim() ? input.trim() : 'main';
+  if (!GITHUB_BRANCH_RE.test(clean) || clean.includes('..')) {
+    throw new Error('Invalid GitHub branch name.');
   }
   return clean;
 }

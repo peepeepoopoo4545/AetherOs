@@ -38,6 +38,7 @@ interface ConfigureInstallModalProps {
   initialGpuEnabled?: boolean;
   hostGpu: GpuMetrics;
   installedApps: InstalledApp[];
+  appsBaseDir?: string;
   onClose: () => void;
   onDeploy: (params: {
     template: AppCatalogTemplate;
@@ -52,9 +53,14 @@ export function ConfigureInstallModal({
   initialGpuEnabled,
   hostGpu,
   installedApps,
+  appsBaseDir = '/opt/server-os/apps',
   onClose,
   onDeploy,
 }: ConfigureInstallModalProps) {
+  const normalizedAppsBaseDir = useMemo(
+    () => (appsBaseDir || '/opt/server-os/apps').replace(/\/+$/, '') || '/opt/server-os/apps',
+    [appsBaseDir],
+  );
   const defaults = useMemo(
     () => inferImageDefaults(result.name, result.description),
     [result.name, result.description],
@@ -79,10 +85,21 @@ export function ConfigureInstallModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inspectSeqRef = useRef(0);
 
-  const safeSlug = useMemo(
-    () => sanitizeAppSlug(containerSlug || defaults.slug),
-    [containerSlug, defaults.slug],
-  );
+  const slugResult = useMemo(() => {
+    const candidate = containerSlug.trim() || defaults.slug;
+    try {
+      return { slug: sanitizeAppSlug(candidate), valid: true };
+    } catch {
+      let fallback = 'custom-app';
+      try {
+        fallback = sanitizeAppSlug(defaults.slug);
+      } catch {
+        fallback = 'custom-app';
+      }
+      return { slug: fallback, valid: false };
+    }
+  }, [containerSlug, defaults.slug]);
+  const safeSlug = slugResult.slug;
 
   const runInspect = useCallback(
     async (targetImage: string) => {
@@ -132,10 +149,14 @@ export function ConfigureInstallModal({
 
         if (meta.volumes.length > 0) {
           const detectedDefaults = inferImageDefaults(clean);
-          const activeSlug =
-            clean !== result.name && containerSlug === defaults.slug
-              ? detectedDefaults.slug
-              : sanitizeAppSlug(containerSlug || defaults.slug);
+          let activeSlug = safeSlug;
+          if (clean !== result.name && containerSlug === defaults.slug) {
+            try {
+              activeSlug = sanitizeAppSlug(detectedDefaults.slug);
+            } catch {
+              activeSlug = safeSlug;
+            }
+          }
           setVolumes((prev) => {
             const nextVolumes: VolumeMapping[] = [];
             const seen = new Set<string>();
@@ -149,7 +170,7 @@ export function ConfigureInstallModal({
               if (seen.has(containerPath)) continue;
               seen.add(containerPath);
               nextVolumes.push({
-                hostPath: `/opt/server-os/apps/${activeSlug}/${buildVolumeHostSubpath(containerPath)}`,
+                hostPath: `${normalizedAppsBaseDir}/${activeSlug}/${buildVolumeHostSubpath(containerPath)}`,
                 containerPath,
               });
             }
@@ -178,7 +199,7 @@ export function ConfigureInstallModal({
         }
       }
     },
-    [containerSlug, defaults.slug, installedApps],
+    [containerSlug, defaults.slug, installedApps, normalizedAppsBaseDir, result.name, safeSlug],
   );
 
   useEffect(() => {
@@ -198,7 +219,7 @@ export function ConfigureInstallModal({
       networkMode,
     });
     return applyGpuPassthrough(baseYaml, gpuEnabled, {
-      hasNvidia: hostGpu.hasNvidia || !hostGpu.hasDri,
+      hasNvidia: hostGpu.hasNvidia,
       hasDri: hostGpu.hasDri,
     });
   }, [safeSlug, image, result.name, ports, volumes, envVars, command, networkMode, gpuEnabled, hostGpu]);
@@ -218,7 +239,7 @@ export function ConfigureInstallModal({
   const handleAddVolume = () => {
     setVolumes((prev) => [
       ...prev,
-      { hostPath: `/opt/server-os/apps/${safeSlug}/data`, containerPath: '/data' },
+      { hostPath: `${normalizedAppsBaseDir}/${safeSlug}/data`, containerPath: '/data' },
     ]);
   };
 
@@ -247,6 +268,10 @@ export function ConfigureInstallModal({
     const cleanImage = image.trim();
     if (!cleanImage) {
       setErrorMsg('Docker image name is required.');
+      return;
+    }
+    if (containerSlug.trim() && !slugResult.valid) {
+      setErrorMsg('Container name must include at least one letter or number.');
       return;
     }
 
@@ -620,7 +645,7 @@ export function ConfigureInstallModal({
                       value={v.hostPath}
                       onChange={(e) => handleUpdateVolume(idx, { hostPath: e.target.value })}
                       aria-label={`Host path ${idx + 1}`}
-                      placeholder="/opt/server-os/apps/..."
+                      placeholder={`${normalizedAppsBaseDir}/...`}
                       className="col-span-6 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <input

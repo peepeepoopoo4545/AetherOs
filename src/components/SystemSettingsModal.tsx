@@ -45,7 +45,7 @@ import {
   triggerSystemAction,
 } from '../services/serverOsClient';
 import { MATERIAL_ACCENTS } from '../theme/materialYou';
-import { UI_STYLE_LIST } from '../theme/uiStyles';
+import { UI_STYLE_GROUPS } from '../theme/uiStyles';
 import {
   BackupEntry,
   CloudflareTunnelStatus,
@@ -161,6 +161,13 @@ export function SystemSettingsModal({
     }
   }, [isOpen, initialTab]);
 
+  useEffect(() => {
+    if (apps.length === 0) return;
+    if (!apps.some((a) => a.slug === selectedBackupSlug)) {
+      setSelectedBackupSlug(apps[0].slug);
+    }
+  }, [apps, selectedBackupSlug]);
+
   const loadAllForTab = useCallback(async () => {
     setLoading(true);
     try {
@@ -247,12 +254,26 @@ export function SystemSettingsModal({
         uiStyle,
       });
       setRequiresRestartHint(res.requiresRestart);
+      if (settings) {
+        const next: SystemSettingsData = {
+          ...settings,
+          general: {
+            ...settings.general,
+            hostname: hostnameInput.trim() || settings.general.hostname,
+            timezone: timezoneInput.trim() || settings.general.timezone,
+            port: Number(portInput) || settings.general.port,
+            accentKey,
+            uiStyle,
+          },
+        };
+        setSettings(next);
+        onSettingsUpdated(next);
+      }
       notifyOk(
         res.requiresRestart
           ? `Saved! Web UI port updated to ${res.port} — restart AetherOS service to bind the new port.`
           : 'General & appearance settings saved.',
       );
-      await loadAllForTab();
     } catch (err) {
       notifyErr(err);
     } finally {
@@ -284,8 +305,18 @@ export function SystemSettingsModal({
     setAutoLockMinutes(mins);
     try {
       await saveSecuritySettings(mins);
+      if (settings) {
+        const next: SystemSettingsData = {
+          ...settings,
+          security: {
+            ...settings.security,
+            autoLockMinutes: mins,
+          },
+        };
+        setSettings(next);
+        onSettingsUpdated(next);
+      }
       notifyOk(mins === 0 ? 'Auto-lock disabled.' : `Auto-lock timer set to ${mins} minutes.`);
-      await loadAllForTab();
     } catch (err) {
       notifyErr(err);
     }
@@ -354,8 +385,18 @@ export function SystemSettingsModal({
     setDefaultGpuForNewApps(enabled);
     try {
       await saveGpuDefaults(enabled);
+      if (settings) {
+        const next: SystemSettingsData = {
+          ...settings,
+          gpuDefaults: {
+            ...settings.gpuDefaults,
+            defaultGpuForNewApps: enabled,
+          },
+        };
+        setSettings(next);
+        onSettingsUpdated(next);
+      }
       notifyOk(`Default GPU acceleration for new installs set to ${enabled ? 'ON' : 'OFF'}.`);
-      await loadAllForTab();
     } catch (err) {
       notifyErr(err);
     }
@@ -598,78 +639,275 @@ export function SystemSettingsModal({
 
                 <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
-                    UI Style & Design Language
+                    UI Style & Workspace Layout
                   </h3>
                   <p className="mt-1 text-xs text-[#9E9FA8]">
-                    Switch instantly between Liquid Glass, classic Material You, Obsidian console, and Nordic Frost.
+                    Choose anything from quiet, minimal index views to full-featured monitoring consoles with sidebars, rings, sorting, and inline container controls.
                   </p>
-                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {UI_STYLE_LIST.map((style) => {
-                      const active = uiStyle === style.key;
-                      return (
-                        <button
-                          key={style.key}
-                          type="button"
-                          onClick={() => onChangeUiStyle(style.key)}
-                          data-testid={`ui-style-option-${style.key}`}
-                          aria-pressed={active}
-                          className={`group flex flex-col gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-                            active
-                              ? 'border-[var(--md-primary)] bg-white/[0.12]'
-                              : 'border-white/[0.14] bg-white/[0.045] hover:border-white/[0.24] hover:bg-white/[0.08]'
-                          }`}
-                        >
-                          {/* Mini Live Preview Window */}
-                          <div
-                            className="relative h-16 w-full overflow-hidden rounded-xl border border-white/10 p-2"
-                            style={{ background: style.preview.canvas }}
-                            aria-hidden="true"
-                          >
-                            {style.preview.glow !== 'none' && (
-                              <div
-                                className="pointer-events-none absolute inset-0"
-                                style={{ background: style.preview.glow }}
-                              />
-                            )}
-                            <div
-                              className="relative mb-1.5 h-2.5 w-full"
-                              style={{
-                                background: style.preview.bar,
-                                border: `1px solid ${style.preview.border}`,
-                                borderRadius: style.preview.radius,
-                              }}
-                            />
-                            <div className="relative grid grid-cols-3 gap-1.5">
-                              {[0, 1, 2].map((cell) => (
-                                <div
-                                  key={cell}
-                                  className="h-7"
-                                  style={{
-                                    background: style.preview.card,
-                                    border: `1px solid ${style.preview.border}`,
-                                    borderRadius: style.preview.radius,
-                                  }}
-                                />
-                              ))}
-                            </div>
-                          </div>
 
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-sm font-semibold text-[#F2F4FA]">{style.label}</p>
-                              <p className="mt-0.5 text-[11px] leading-relaxed text-[#A8B0C2]">
-                                {style.description}
-                              </p>
-                            </div>
-                            {active && (
-                              <span className="shrink-0 rounded-full bg-[var(--md-primary-container)] px-2 py-0.5 text-[10px] font-semibold text-[var(--md-on-primary-container)]">
-                                Active
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <div className="mt-5 space-y-6">
+                    {UI_STYLE_GROUPS.map((group) => (
+                      <div key={group.category} className="space-y-2.5">
+                        <div className="border-b border-white/[0.08] pb-1.5">
+                          <h4 className="text-xs font-semibold text-[#F2F4FA]">{group.title}</h4>
+                          <p className="text-[11px] text-[#9E9FA8]">{group.subtitle}</p>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {group.styles.map((style) => {
+                            const active = uiStyle === style.key;
+                            const kind = style.preview.kind;
+                            return (
+                              <button
+                                key={style.key}
+                                type="button"
+                                onClick={() => onChangeUiStyle(style.key)}
+                                data-testid={`ui-style-option-${style.key}`}
+                                aria-pressed={active}
+                                className={`group flex flex-col gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                                  active
+                                    ? 'border-[var(--md-primary)] bg-white/[0.12]'
+                                    : 'border-white/[0.14] bg-white/[0.045] hover:border-white/[0.24] hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                {/* Mini Layout Wireframe Preview */}
+                                <div
+                                  className="relative h-20 w-full overflow-hidden rounded-xl border border-white/10 p-2"
+                                  style={{ background: style.preview.canvas }}
+                                  aria-hidden="true"
+                                >
+                                  {style.preview.glow !== 'none' && (
+                                    <div
+                                      className="pointer-events-none absolute inset-0"
+                                      style={{ background: style.preview.glow }}
+                                    />
+                                  )}
+
+                                  {kind === 'minimal-list' ? (
+                                    <div className="relative flex h-full flex-col justify-center gap-1.5 px-1">
+                                      {[0, 1, 2, 3].map((row) => (
+                                        <div
+                                          key={row}
+                                          className="flex items-center justify-between border-b border-white/12 pb-1"
+                                        >
+                                          <div className="h-1.5 w-16 rounded-sm bg-white/45" />
+                                          <div className="h-1.5 w-8 rounded-sm bg-white/20" />
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : kind === 'minimal-grid' ? (
+                                    <div className="relative flex h-full flex-col gap-1.5">
+                                      <div
+                                        className="h-2.5 w-full"
+                                        style={{
+                                          background: style.preview.bar,
+                                          border: `1px solid ${style.preview.border}`,
+                                          borderRadius: style.preview.radius,
+                                        }}
+                                      />
+                                      <div className="grid flex-1 grid-cols-3 gap-1.5">
+                                        {[0, 1, 2].map((cell) => (
+                                          <div
+                                            key={cell}
+                                            style={{
+                                              background: style.preview.card,
+                                              border: `1px solid ${style.preview.border}`,
+                                              borderRadius: style.preview.radius,
+                                            }}
+                                          />
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ) : kind === 'bento' ? (
+                                    <div className="relative flex h-full flex-col gap-1.5">
+                                      <div className="grid flex-1 grid-cols-3 gap-1.5">
+                                        <div
+                                          className="flex items-end gap-0.5 p-1.5"
+                                          style={{
+                                            background: style.preview.card,
+                                            border: `1px solid ${style.preview.border}`,
+                                            borderRadius: style.preview.radius,
+                                          }}
+                                        >
+                                          <span className="h-2 flex-1 rounded-sm bg-white/30" />
+                                          <span className="h-4 flex-1 rounded-sm bg-white/45" />
+                                          <span className="h-3 flex-1 rounded-sm bg-white/35" />
+                                          <span className="h-5 flex-1 rounded-sm bg-white/55" />
+                                        </div>
+                                        <div
+                                          className="flex items-center justify-around p-1"
+                                          style={{
+                                            background: style.preview.card,
+                                            border: `1px solid ${style.preview.border}`,
+                                            borderRadius: style.preview.radius,
+                                          }}
+                                        >
+                                          <span className="h-4 w-4 rounded-full border-2 border-white/45" />
+                                          <span className="h-4 w-4 rounded-full border-2 border-white/30" />
+                                        </div>
+                                        <div
+                                          className="grid grid-cols-2 gap-1 p-1.5"
+                                          style={{
+                                            background: style.preview.card,
+                                            border: `1px solid ${style.preview.border}`,
+                                            borderRadius: style.preview.radius,
+                                          }}
+                                        >
+                                          <span className="rounded-sm bg-white/20" />
+                                          <span className="rounded-sm bg-white/20" />
+                                          <span className="rounded-sm bg-white/20" />
+                                          <span className="rounded-sm bg-white/20" />
+                                        </div>
+                                      </div>
+                                      <div className="grid h-4 grid-cols-4 gap-1.5">
+                                        {[0, 1, 2, 3].map((cell) => (
+                                          <div
+                                            key={cell}
+                                            style={{
+                                              background: style.preview.card,
+                                              border: `1px solid ${style.preview.border}`,
+                                              borderRadius: '4px',
+                                            }}
+                                          />
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ) : kind === 'command' ? (
+                                    <div className="relative flex h-full gap-1.5">
+                                      <div
+                                        className="flex w-10 flex-col gap-1 p-1"
+                                        style={{
+                                          background: style.preview.bar,
+                                          border: `1px solid ${style.preview.border}`,
+                                          borderRadius: style.preview.radius,
+                                        }}
+                                      >
+                                        <span className="h-1.5 w-full rounded-sm bg-white/45" />
+                                        <span className="h-1.5 w-3/4 rounded-sm bg-white/25" />
+                                        <span className="h-1.5 w-full rounded-sm bg-white/25" />
+                                        <span className="h-1.5 w-2/3 rounded-sm bg-white/20" />
+                                      </div>
+                                      <div className="flex flex-1 flex-col gap-1.5">
+                                        <div className="grid h-4 grid-cols-4 gap-1">
+                                          {[0, 1, 2, 3].map((c) => (
+                                            <span
+                                              key={c}
+                                              style={{
+                                                background: style.preview.card,
+                                                border: `1px solid ${style.preview.border}`,
+                                                borderRadius: '3px',
+                                              }}
+                                            />
+                                          ))}
+                                        </div>
+                                        <div className="grid flex-1 grid-cols-2 gap-1">
+                                          <span
+                                            style={{
+                                              background: style.preview.card,
+                                              border: `1px solid ${style.preview.border}`,
+                                              borderRadius: style.preview.radius,
+                                            }}
+                                          />
+                                          <span
+                                            style={{
+                                              background: style.preview.card,
+                                              border: `1px solid ${style.preview.border}`,
+                                              borderRadius: style.preview.radius,
+                                            }}
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ) : kind === 'matrix' ? (
+                                    <div className="relative flex h-full gap-1.5">
+                                      <div className="flex flex-1 flex-col gap-1">
+                                        <div className="grid h-3 grid-cols-4 gap-1">
+                                          {[0, 1, 2, 3].map((c) => (
+                                            <span
+                                              key={c}
+                                              style={{
+                                                background: style.preview.card,
+                                                border: `1px solid ${style.preview.border}`,
+                                                borderRadius: '2px',
+                                              }}
+                                            />
+                                          ))}
+                                        </div>
+                                        <div
+                                          className="flex flex-1 flex-col justify-between p-1.5"
+                                          style={{
+                                            background: style.preview.card,
+                                            border: `1px solid ${style.preview.border}`,
+                                            borderRadius: '2px',
+                                          }}
+                                        >
+                                          {[0, 1, 2].map((r) => (
+                                            <div key={r} className="grid grid-cols-4 gap-1">
+                                              <span className="h-1.5 bg-white/40" />
+                                              <span className="h-1.5 bg-white/25" />
+                                              <span className="h-1.5 bg-white/25" />
+                                              <span className="h-1.5 bg-white/35" />
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                      <div
+                                        className="w-9"
+                                        style={{
+                                          background: style.preview.bar,
+                                          border: `1px solid ${style.preview.border}`,
+                                          borderRadius: '2px',
+                                        }}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <div className="relative flex h-full flex-col gap-1.5">
+                                      <div
+                                        className="h-3 w-full"
+                                        style={{
+                                          background: style.preview.bar,
+                                          border: `1px solid ${style.preview.border}`,
+                                          borderRadius: style.preview.radius,
+                                        }}
+                                      />
+                                      <div className="grid flex-1 grid-cols-3 gap-1.5">
+                                        {[0, 1, 2].map((cell) => (
+                                          <div
+                                            key={cell}
+                                            style={{
+                                              background: style.preview.card,
+                                              border: `1px solid ${style.preview.border}`,
+                                              borderRadius: style.preview.radius,
+                                            }}
+                                          />
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-[#F2F4FA]">{style.label}</p>
+                                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#A8B0C2]">
+                                      {style.description}
+                                    </p>
+                                    <p className="mt-1 text-[10px] text-[#8E98AE]">
+                                      {style.highlights}
+                                    </p>
+                                  </div>
+                                  {active && (
+                                    <span className="shrink-0 text-[11px] font-semibold text-[var(--md-primary)]">
+                                      Active
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
@@ -1262,7 +1500,13 @@ export function SystemSettingsModal({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => downloadAppBackup(b.filename)}
+                              onClick={() => {
+                                try {
+                                  Promise.resolve(downloadAppBackup(b.filename)).catch(notifyErr);
+                                } catch (err) {
+                                  notifyErr(err);
+                                }
+                              }}
                               className="inline-flex items-center gap-1 rounded-full bg-white/[0.11] px-3 py-1.5 text-[11px] text-[#E4E2E6] hover:bg-white/[0.19]"
                             >
                               <Download className="h-3 w-3" />

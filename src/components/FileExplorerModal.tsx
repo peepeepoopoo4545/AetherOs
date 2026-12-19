@@ -139,18 +139,48 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
       setCurrentPath(data?.currentPath || targetPath || '/');
       setConfirmDeletePath(null);
       setRenamingPath(null);
+      return true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to list directory.');
+      return false;
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const initializedRef = useRef(false);
+
   useEffect(() => {
-    if (!isOpen) return;
-    loadDrives();
-    loadDirectory(currentPath);
-  }, [isOpen, loadDrives, loadDirectory]);
+    if (!isOpen) {
+      initializedRef.current = false;
+      return;
+    }
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    let cancelled = false;
+    const bootstrap = async () => {
+      const drivesPromise = fetchDrives().catch(() => null);
+      const ok = await loadDirectory(currentPath);
+      const driveData = await drivesPromise;
+      if (cancelled) return;
+      if (driveData) {
+        setDrives({
+          mounted: Array.isArray(driveData.mounted) ? driveData.mounted : [],
+          blockDevices: Array.isArray(driveData.blockDevices) ? driveData.blockDevices : [],
+          appsBaseDir: driveData.appsBaseDir || '/opt/server-os/apps',
+        });
+      }
+      if (!ok && currentPath === '/mnt/pool') {
+        const fallback = driveData?.mounted?.[0]?.mount || '/';
+        await loadDirectory(fallback);
+      }
+    };
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, currentPath, loadDirectory]);
 
   if (!isOpen) return null;
 
@@ -433,7 +463,8 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                   loadDirectory(drives.appsBaseDir || '/opt/server-os/apps');
                 }}
                 style={
-                  activeTab === 'files' && listing.currentPath.startsWith('/opt/server-os/apps')
+                  activeTab === 'files' &&
+                  listing.currentPath.startsWith(drives.appsBaseDir || '/opt/server-os/apps')
                     ? {
                         backgroundColor: 'var(--md-secondary-container)',
                         color: 'var(--md-on-secondary-container)',
@@ -448,7 +479,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                     App Data Stacks
                   </span>
                   <span className="block truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
-                    /opt/server-os/apps
+                    {drives.appsBaseDir || '/opt/server-os/apps'}
                   </span>
                 </div>
               </button>

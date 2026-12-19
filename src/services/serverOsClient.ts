@@ -55,11 +55,10 @@ import {
   validateUfwPortSpec,
 } from '../utils/systemHelpers';
 
-// Default to mock mode in preview unless explicitly set to 'false'
+// Default to mock mode only in local dev preview unless explicitly set to 'true' or 'false'
 export const IS_MOCK_MODE =
   import.meta.env.VITE_MOCK_MODE === 'true' ||
-  (import.meta.env.VITE_MOCK_MODE !== 'false' && import.meta.env.DEV) ||
-  import.meta.env.VITE_MOCK_MODE === undefined;
+  (import.meta.env.VITE_MOCK_MODE !== 'false' && import.meta.env.DEV);
 
 // Keep auth token strictly in memory (never localStorage/sessionStorage)
 let inMemoryToken: string | null = null;
@@ -71,13 +70,48 @@ let mockApps: InstalledApp[] = structuredClone(INITIAL_MOCK_APPS);
 let mockCommitSha = 'a4f8c219d04b77f8e31099c4d102a5b6f38910e1';
 const MOCK_LATEST_SHA = 'e93b7104c812ab44d7f921088a41e3c51f22b980';
 
+function readInitialMockAccent(): MaterialAccentKey {
+  try {
+    const saved = window.localStorage.getItem('aetheros-material-accent') as MaterialAccentKey | null;
+    if (saved === 'lavender' || saved === 'sage' || saved === 'ocean' || saved === 'terracotta') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'lavender';
+}
+
+function readInitialMockUiStyle(): UiStyleKey {
+  try {
+    const saved = window.localStorage.getItem('aetheros-ui-style') as UiStyleKey | null;
+    const allowed: UiStyleKey[] = [
+      'zen-minimal',
+      'mono-list',
+      'liquid-glass',
+      'material-you',
+      'obsidian',
+      'nordic',
+      'bento-studio',
+      'command-center',
+      'terminal-ops',
+    ];
+    if (saved && allowed.includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'liquid-glass';
+}
+
 let mockSettings: SystemSettingsData = {
   general: {
     hostname: INITIAL_MOCK_STATS.hostname,
     timezone: 'America/Los_Angeles',
     port: 8080,
-    accentKey: 'lavender',
-    uiStyle: 'liquid-glass',
+    accentKey: typeof window !== 'undefined' ? readInitialMockAccent() : 'lavender',
+    uiStyle: typeof window !== 'undefined' ? readInitialMockUiStyle() : 'liquid-glass',
     timezones: [
       'UTC',
       'America/New_York',

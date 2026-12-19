@@ -1,3 +1,6 @@
+import dns from 'node:dns/promises';
+import net from 'node:net';
+
 export function normalizeDockerHubResult(item) {
   const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
   const rawNs = typeof item?.namespace === 'string' ? item.namespace.trim() : '';
@@ -33,10 +36,51 @@ export function isHttpsLikelyPort(port) {
   return HTTPS_LIKELY_PORTS.has(Number(port));
 }
 
+function isPrivateOrReservedIpv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+export function isPrivateIpAddress(rawIp) {
+  const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const version = net.isIP(ip);
+  if (version === 4) return isPrivateOrReservedIpv4(ip);
+  if (version === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    const mappedV4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
+    if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true; // ULA fc00::/7
+    if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true; // Link-local fe80::/10
+    if (/^ff[0-9a-f]{2}:/i.test(ip)) return true; // Multicast
+    return false;
+  }
+  return false;
+}
+
 export function isSafeRegistryHost(hostname) {
-  const host = String(hostname || '').trim().toLowerCase();
+  const host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
   if (!host || !host.includes('.')) return false;
   if (PRIVATE_HOST_RE.test(host)) return false;
+  if (/\.(localhost|local|internal|home\.arpa)$/i.test(host)) return false;
+  // Block shorthand/obfuscated IPv4 literals (e.g., 127.1, 0x7f.1, 2130706433, 0177.0.0.1)
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(host)) {
+    return false;
+  }
+  if (net.isIP(host.replace(/^\[|\]$/g, '')) !== 0) {
+    return !isPrivateIpAddress(host);
+  }
   return /^[a-z0-9.-]+$/.test(host);
 }
 
@@ -48,6 +92,35 @@ export function isSafeHttpsUrl(rawUrl) {
   } catch {
     return false;
   }
+}
+
+export async function assertSafeRegistryUrlResolved(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid registry URL.');
+  }
+  if (parsed.protocol !== 'https:' || !isSafeRegistryHost(parsed.hostname)) {
+    throw new Error('Blocked unsafe registry host.');
+  }
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(cleanHost) !== 0) {
+    if (isPrivateIpAddress(cleanHost)) {
+      throw new Error('Blocked private registry IP address.');
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(cleanHost, { all: true, verbatim: true });
+  if (!records || records.length === 0) {
+    throw new Error('Unable to resolve registry host.');
+  }
+  for (const record of records) {
+    if (isPrivateIpAddress(record.address)) {
+      throw new Error('Blocked registry host resolving to a private or reserved address.');
+    }
+  }
+  return parsed;
 }
 
 export function parseImageReference(rawInput) {

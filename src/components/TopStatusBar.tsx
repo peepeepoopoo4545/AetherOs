@@ -138,7 +138,7 @@ export function TopStatusBar({
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-label="System menu"
-              className="liquid-glass-btn inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+              className="liquid-glass-btn inline-flex h-8.5 items-center gap-1.5 rounded-[var(--ui-control-radius)] px-3.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Settings size={14} aria-hidden="true" />
               <span className="hidden sm:inline">System</span>
@@ -217,7 +217,7 @@ export function TopStatusBar({
           <button
             type="button"
             onClick={onOpenUpdates}
-            className={`inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex h-8.5 items-center gap-1.5 rounded-[var(--ui-control-radius)] px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               updateAvailable
                 ? 'liquid-glass-accent-btn'
                 : 'liquid-glass-btn text-[#C7F7D2]'

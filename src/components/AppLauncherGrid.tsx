@@ -9,11 +9,7 @@ function isHiddenSystemContainer(app: InstalledApp): boolean {
     .filter(Boolean)
     .map((v) => v.toLowerCase().replace(/^\//, ''));
   return tokens.some(
-    (t) =>
-      t === 'aetheros-cloudflared' ||
-      t === 'aethernos-cloudflared' ||
-      t.includes('aetheros-cloudflared') ||
-      t.includes('aethernos-cloudflared'),
+    (t) => t === 'aetheros-cloudflared' || t.includes('aetheros-cloudflared'),
   );
 }
 

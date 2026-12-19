@@ -125,7 +125,7 @@ export function ContainerDrawer({
   ]);
 
   useEffect(() => {
-    if (!app) return;
+    if (!app || activeTab !== 'logs') return;
     let cancelled = false;
     const loadLogs = async () => {
       try {
@@ -136,12 +136,17 @@ export function ContainerDrawer({
       }
     };
     loadLogs();
+    if (app.status !== 'running') {
+      return () => {
+        cancelled = true;
+      };
+    }
     const timer = window.setInterval(loadLogs, 3500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [app?.id, app?.logs.length, onFetchLogs]);
+  }, [app?.id, app?.status, activeTab, onFetchLogs]);
 
   if (!app) return null;
 
@@ -496,8 +501,13 @@ export function ContainerDrawer({
                   <button
                     type="button"
                     onClick={async () => {
-                      const fresh = await onFetchLogs(app.id);
-                      setLogs(fresh);
+                      try {
+                        const fresh = await onFetchLogs(app.id);
+                        setLogs(fresh);
+                        setFeedback(null);
+                      } catch (err) {
+                        setFeedback(err instanceof Error ? err.message : 'Failed to refresh container logs.');
+                      }
                     }}
                     className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.11] px-3 py-1.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                   >
@@ -866,9 +876,13 @@ export function ContainerDrawer({
                           </tr>
                         ) : (
                           app.env.map((item) => {
+                            const isRedacted = Boolean(item.redacted || (item.sensitive && !item.value));
                             const revealed = Boolean(revealedEnvKeys[item.key]);
-                            const displayVal =
-                              item.sensitive && !revealed ? '••••••••••••' : item.value;
+                            const displayVal = isRedacted
+                              ? 'Redacted on server'
+                              : item.sensitive && !revealed
+                                ? '••••••••••••'
+                                : item.value;
                             return (
                               <tr key={item.key} className="text-[var(--md-on-surface)]">
                                 <td className="px-4 py-2.5 text-[var(--md-on-surface-variant)]">
@@ -876,8 +890,10 @@ export function ContainerDrawer({
                                 </td>
                                 <td className="px-4 py-2.5">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="break-all">{displayVal}</span>
-                                    {item.sensitive && (
+                                    <span className={`break-all ${isRedacted ? 'italic text-[#9E9FA8]' : ''}`}>
+                                      {displayVal}
+                                    </span>
+                                    {item.sensitive && !isRedacted && (
                                       <button
                                         type="button"
                                         onClick={() =>

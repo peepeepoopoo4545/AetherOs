@@ -36,7 +36,7 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
       - PGID=1000
       - TZ=UTC
     volumes:
-      - /opt/server-os/data/jellyfin/config:/config
+      - /opt/server-os/apps/jellyfin/config:/config
       - /mnt/pool/media:/media:ro
     restart: unless-stopped
 `,
@@ -71,7 +71,7 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
       - CONTEXT_SIZE=8192
       - MODELS_PATH=/build/models
     volumes:
-      - /opt/server-os/data/localai/models:/build/models
+      - /opt/server-os/apps/localai/models:/build/models
     restart: unless-stopped
 `,
   },
@@ -89,9 +89,12 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
     gpuBenefit: 'Accelerates CLIP smart search embeddings, face detection, and video transcoding',
     ports: [{ hostPort: 2283, containerPort: 2283, protocol: 'tcp' }],
     env: [
-      { key: 'UPLOAD_LOCATION', value: '/mnt/pool/photos' },
+      { key: 'UPLOAD_LOCATION', value: '/opt/server-os/apps/immich/upload' },
       { key: 'DB_HOSTNAME', value: 'immich-postgres' },
-      { key: 'DB_PASSWORD', value: 'immich_secure_pg_92', sensitive: true },
+      { key: 'DB_USERNAME', value: 'postgres' },
+      { key: 'DB_DATABASE_NAME', value: 'immich' },
+      { key: 'DB_PASSWORD', value: 'immich_change_me_now', sensitive: true },
+      { key: 'REDIS_HOSTNAME', value: 'immich-redis' },
     ],
     composeYaml: `services:
   immich-server:
@@ -102,8 +105,32 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
     environment:
       - UPLOAD_LOCATION=/usr/src/app/upload
       - DB_HOSTNAME=immich-postgres
+      - DB_USERNAME=postgres
+      - DB_DATABASE_NAME=immich
+      - DB_PASSWORD=\${DB_PASSWORD:-immich_change_me_now}
+      - REDIS_HOSTNAME=immich-redis
     volumes:
-      - /mnt/pool/photos:/usr/src/app/upload
+      - /opt/server-os/apps/immich/upload:/usr/src/app/upload
+    depends_on:
+      - immich-redis
+      - immich-postgres
+    restart: unless-stopped
+
+  immich-redis:
+    image: docker.io/valkey/valkey:8-bookworm
+    container_name: immich-redis
+    restart: unless-stopped
+
+  immich-postgres:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0
+    container_name: immich-postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=immich
+      - POSTGRES_PASSWORD=\${DB_PASSWORD:-immich_change_me_now}
+      - POSTGRES_INITDB_ARGS=--data-checksums
+    volumes:
+      - /opt/server-os/apps/immich/postgres:/var/lib/postgresql/data
     restart: unless-stopped
 `,
   },
@@ -134,8 +161,8 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
     environment:
       - NEXTCLOUD_TRUSTED_DOMAINS=localhost 192.168.1.42
     volumes:
-      - /opt/server-os/data/nextcloud:/var/www/html
-      - /mnt/pool/cloud:/var/www/html/data
+      - /opt/server-os/apps/nextcloud/html:/var/www/html
+      - /opt/server-os/apps/nextcloud/data:/var/www/html/data
     restart: unless-stopped
 `,
   },
@@ -166,8 +193,8 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
       - "53:53/udp"
       - "53:53/tcp"
     volumes:
-      - /opt/server-os/data/adguard/work:/opt/adguardhome/work
-      - /opt/server-os/data/adguard/conf:/opt/adguardhome/conf
+      - /opt/server-os/apps/adguard-home/work:/opt/adguardhome/work
+      - /opt/server-os/apps/adguard-home/conf:/opt/adguardhome/conf
     restart: unless-stopped
 `,
   },
@@ -204,7 +231,7 @@ export const APP_CATALOG: AppCatalogTemplate[] = [
       - PGID=1000
       - WEBUI_PORT=8081
     volumes:
-      - /opt/server-os/data/qbittorrent/config:/config
+      - /opt/server-os/apps/qbittorrent/config:/config
       - /mnt/pool/downloads:/downloads
     restart: unless-stopped
 `,
