@@ -17,6 +17,9 @@ const CRITICAL_SYSTEM_PATHS = new Set([
   '/opt/server-os',
   '/opt/server-os/apps',
   '/opt/server-os/backups',
+  '/opt/aetheros',
+  '/opt/aetheros/stacks',
+  '/opt/aetheros/appdata',
   '/proc',
   '/root',
   '/run',
@@ -51,6 +54,8 @@ const PROTECTED_PREFIXES = [
 const SERVER_OS_ALLOWED_PREFIXES = [
   '/opt/server-os/apps/',
   '/opt/server-os/backups/',
+  '/opt/aetheros/stacks/',
+  '/opt/aetheros/appdata/',
 ];
 
 const HOME_SENSITIVE_RE =
@@ -114,7 +119,7 @@ export function isCriticalSystemPath(rawPath) {
   const normalized = normalizePosixPath(rawPath);
   if (CRITICAL_SYSTEM_PATHS.has(normalized)) return true;
 
-  if (normalized.startsWith('/opt/server-os/')) {
+  if (normalized.startsWith('/opt/server-os/') || normalized.startsWith('/opt/aetheros/')) {
     const inAllowedServerOsSubdir = SERVER_OS_ALLOWED_PREFIXES.some((prefix) =>
       normalized.startsWith(prefix),
     );

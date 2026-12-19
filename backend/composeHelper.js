@@ -266,3 +266,59 @@ export function demuxDockerLogs(buffer) {
   }
   return lines;
 }
+
+export function extractHostVolumePaths(yamlContent) {
+  const parsed = yaml.load(yamlContent);
+  if (!parsed || typeof parsed !== 'object' || !parsed.services) return [];
+  const results = [];
+  const seen = new Set();
+
+  for (const service of Object.values(parsed.services)) {
+    if (!service || typeof service !== 'object' || !Array.isArray(service.volumes)) continue;
+    for (const entry of service.volumes) {
+      let hostPath = '';
+      if (typeof entry === 'string') {
+        const parts = entry.split(':');
+        if (parts.length < 2) continue;
+        hostPath = parts[0].trim();
+      } else if (entry && typeof entry === 'object' && typeof entry.source === 'string') {
+        hostPath = entry.source.trim();
+      }
+      if (!hostPath || !hostPath.startsWith('/')) continue;
+      if (hostPath.includes('\0') || hostPath.includes('..')) continue;
+      if (seen.has(hostPath)) continue;
+      seen.add(hostPath);
+      results.push(hostPath);
+    }
+  }
+  return results;
+}
+
+export function extractHostPortBindings(yamlContent) {
+  const parsed = yaml.load(yamlContent);
+  if (!parsed || typeof parsed !== 'object' || !parsed.services) return [];
+  const results = [];
+  for (const service of Object.values(parsed.services)) {
+    if (!service || typeof service !== 'object' || !Array.isArray(service.ports)) continue;
+    for (const entry of service.ports) {
+      if (typeof entry === 'string') {
+        const [rawSpec, protoPart] = entry.trim().split('/');
+        const protocol = (protoPart || 'tcp').toLowerCase() === 'udp' ? 'udp' : 'tcp';
+        const segments = rawSpec.split(':');
+        if (segments.length < 2) continue;
+        const hostPort = Number(segments[segments.length - 2]);
+        if (Number.isInteger(hostPort) && hostPort >= 1 && hostPort <= 65535) {
+          results.push({ port: hostPort, protocol });
+        }
+      } else if (entry && typeof entry === 'object' && entry.published) {
+        const hostPort = Number(entry.published);
+        const protocol = String(entry.protocol || 'tcp').toLowerCase() === 'udp' ? 'udp' : 'tcp';
+        if (Number.isInteger(hostPort) && hostPort >= 1 && hostPort <= 65535) {
+          results.push({ port: hostPort, protocol });
+        }
+      }
+    }
+  }
+  return results;
+}
+

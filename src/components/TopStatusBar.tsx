@@ -9,6 +9,7 @@ import {
   Power,
   RotateCw,
   Settings,
+  Sparkles,
 } from 'lucide-react';
 import { SystemStats, SystemVersionInfo } from '../types/serverOs';
 import { formatNetworkSpeed, formatUptime } from '../utils/telemetryFormat';
@@ -21,6 +22,9 @@ interface TopStatusBarProps {
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onOpenUpdates: () => void;
+  onOpenWhatsNew: () => void;
+  appVersion?: string;
+  justUpdated?: boolean;
 }
 
 export function TopStatusBar({
@@ -31,6 +35,9 @@ export function TopStatusBar({
   onOpenAuth,
   onOpenSettings,
   onOpenUpdates,
+  onOpenWhatsNew,
+  appVersion,
+  justUpdated,
 }: TopStatusBarProps) {
   const [clock, setClock] = useState(() => new Date());
   const [menuOpen, setMenuOpen] = useState(false);
@@ -166,6 +173,24 @@ export function TopStatusBar({
                 >
                   <Settings size={14} aria-hidden="true" className="text-white/70" />
                   <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenWhatsNew();
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/12 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Sparkles size={14} aria-hidden="true" className="text-[var(--md-primary)]" />
+                    <span>What&rsquo;s New</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-white/60">
+                    {justUpdated ? 'New' : appVersion ? `v${appVersion}` : ''}
+                  </span>
                 </button>
 
                 {!isMockMode && (

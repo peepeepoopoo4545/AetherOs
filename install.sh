@@ -102,12 +102,23 @@ echo "==> [5/6] Copying project to ${INSTALL_DIR} and building frontend..."
 BACKUP_DIR="${INSTALL_DIR}/backups"
 mkdir -p "${INSTALL_DIR}" "${APPS_DIR}" "${BACKUP_DIR}"
 
+# Capture existing version before rsync so the UI can show What's New after an upgrade
+WAS_EXISTING_INSTALL=false
+PREV_VERSION=""
+if [[ -f "${INSTALL_DIR}/.admin-hash" ]] || [[ -f "${INSTALL_DIR}/settings.json" ]]; then
+  WAS_EXISTING_INSTALL=true
+fi
+if [[ -f "${INSTALL_DIR}/package.json" ]] && command -v node >/dev/null 2>&1; then
+  PREV_VERSION="$(node -e "try{console.log(require('${INSTALL_DIR}/package.json').version||'')}catch{}" 2>/dev/null || echo '')"
+fi
+
 rsync -a --delete \
   --exclude node_modules \
   --exclude backend/node_modules \
   --exclude dist \
   --exclude .git \
   --exclude .git-commit \
+  --exclude .just-updated \
   --exclude .playwright-cli \
   --exclude .env \
   --exclude .admin-hash \
@@ -117,6 +128,13 @@ rsync -a --delete \
   --exclude apps \
   --exclude backups \
   "${SOURCE_DIR}/" "${INSTALL_DIR}/"
+
+if [[ "${WAS_EXISTING_INSTALL}" == "true" ]] && [[ -f "${INSTALL_DIR}/package.json" ]] && command -v node >/dev/null 2>&1; then
+  NEW_VERSION="$(node -e "try{console.log(require('${INSTALL_DIR}/package.json').version||'')}catch{}" 2>/dev/null || echo '')"
+  if [[ -n "${NEW_VERSION}" ]] && [[ "${PREV_VERSION}" != "${NEW_VERSION}" ]]; then
+    PREV_V="${PREV_VERSION}" NEW_V="${NEW_VERSION}" node -e "const fs=require('fs');fs.writeFileSync('${INSTALL_DIR}/.just-updated', JSON.stringify({fromVersion:process.env.PREV_V||'',toVersion:process.env.NEW_V,updatedAt:new Date().toISOString()},null,2)+'\n',{mode:0o600});" || true
+  fi
+fi
 
 # Record initial commit SHA and origin repo slug for GitHub auto-update checks
 INITIAL_COMMIT="initial"

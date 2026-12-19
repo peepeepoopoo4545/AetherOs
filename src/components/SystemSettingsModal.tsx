@@ -91,6 +91,8 @@ interface SystemSettingsModalProps {
   onAppsNeedRefresh: () => Promise<void>;
   onLockSession: () => void;
   onPreviewSetupWizard?: () => void;
+  appVersion?: string;
+  onOpenWhatsNew?: () => void;
 }
 
 const NAV_TABS: { key: SettingsTabKey; label: string; icon: typeof Sliders }[] = [
@@ -123,6 +125,8 @@ export function SystemSettingsModal({
   onAppsNeedRefresh,
   onLockSession,
   onPreviewSetupWizard,
+  appVersion,
+  onOpenWhatsNew,
 }: SystemSettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabKey>(initialTab);
   const [loading, setLoading] = useState(false);
@@ -1705,17 +1709,37 @@ export function SystemSettingsModal({
                   </div>
 
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                    <span className="font-mono text-[11px] text-[#9E9FA8]">
-                      Installed Commit: {versionInfo?.currentCommit?.slice(0, 12) || 'unknown'}
-                    </span>
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.11] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Save & Check for Updates
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#9E9FA8]">
+                      <span className="rounded-md bg-white/[0.08] px-2 py-0.5 text-[#E4E2E6]">
+                        v{appVersion || versionInfo?.appVersion || '1.5.0'}
+                      </span>
+                      <span>
+                        Commit: {versionInfo?.currentCommit?.slice(0, 12) || 'unknown'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onOpenWhatsNew && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenWhatsNew();
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.16] cursor-pointer"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-[var(--md-primary)]" />
+                          View Release Notes
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="inline-flex items-center gap-2 rounded-full bg-white/[0.11] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19] cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Save & Check for Updates
+                      </button>
+                    </div>
                   </div>
                 </form>
 

@@ -18,8 +18,11 @@ import { TerminalModal } from './components/TerminalModal';
 import { TerminalOpsDashboard } from './components/TerminalOpsDashboard';
 import { TopStatusBar } from './components/TopStatusBar';
 import { WebUiPreviewModal } from './components/WebUiPreviewModal';
+import { WhatsNewModal } from './components/WhatsNewModal';
 import { INITIAL_MOCK_APPS, INITIAL_MOCK_STATS } from './data/appCatalog';
+import { CURRENT_APP_VERSION } from './data/changelog';
 import {
+  acknowledgeWhatsNew,
   createAppBackup,
   fetchAppLogs,
   fetchAuthStatus,
@@ -28,6 +31,7 @@ import {
   fetchSystemSettings,
   fetchSystemStats,
   fetchSystemVersion,
+  fetchWhatsNewState,
   getCatalogTemplates,
   installAppFromStore,
   IS_MOCK_MODE,
@@ -62,7 +66,9 @@ import {
   SystemStats,
   SystemVersionInfo,
   UiStyleKey,
+  WhatsNewState,
 } from './types/serverOs';
+import { shouldShowWhatsNew } from './utils/releaseNotes';
 
 const WALLPAPER_URL = '/src/assets/images/liquid_glass_wallpaper_1797634119845.jpg';
 const ACCENT_STORAGE_KEY = 'aetheros-material-accent';
@@ -133,6 +139,20 @@ export default function App() {
   const [wallpaperFailed, setWallpaperFailed] = useState(false);
 
   const [versionInfo, setVersionInfo] = useState<SystemVersionInfo | null>(null);
+  const [whatsNewState, setWhatsNewState] = useState<WhatsNewState>({
+    appVersion: CURRENT_APP_VERSION,
+    previousVersion: '',
+    lastSeenVersion: CURRENT_APP_VERSION,
+    justUpdated: false,
+    updatedAt: '',
+  });
+  const [whatsNewOpen, setWhatsNewOpen] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('whatsnew') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [defaultGpuForNewApps, setDefaultGpuForNewApps] = useState(true);
   const [autoLockMinutes, setAutoLockMinutes] = useState(0);
   const [appsBaseDir, setAppsBaseDir] = useState('/opt/server-os/apps');
@@ -217,6 +237,14 @@ export default function App() {
       fetchDrives()
         .then((d) => {
           if (d?.appsBaseDir) setAppsBaseDir(d.appsBaseDir);
+        })
+        .catch(() => {});
+      fetchWhatsNewState()
+        .then((wn) => {
+          setWhatsNewState(wn);
+          if (shouldShowWhatsNew({ requiresSetup: false, ...wn })) {
+            setWhatsNewOpen(true);
+          }
         })
         .catch(() => {});
       checkUpdates();
@@ -344,6 +372,10 @@ export default function App() {
     composeYaml: string;
     gpuEnabled: boolean;
     protocol?: 'http' | 'https';
+    webPort?: number | null;
+    ports?: PortMapping[];
+    env?: { key: string; value: string; sensitive?: boolean }[];
+    onProgress?: (ev: StreamProgressEvent) => void;
   }) => {
     const updated = await installAppFromStore(params);
     setApps(updated);
@@ -491,6 +523,9 @@ export default function App() {
           onOpenAuth={() => setAuthModalOpen(true)}
           onOpenSettings={() => openSettingsTab('general')}
           onOpenUpdates={() => openSettingsTab('updates')}
+          onOpenWhatsNew={() => setWhatsNewOpen(true)}
+          appVersion={whatsNewState.appVersion}
+          justUpdated={whatsNewState.justUpdated}
         />
 
         {(() => {
@@ -713,6 +748,8 @@ export default function App() {
         }}
         onLockSession={handleLockSession}
         onPreviewSetupWizard={() => setSetupPreviewOpen(true)}
+        appVersion={whatsNewState.appVersion}
+        onOpenWhatsNew={() => setWhatsNewOpen(true)}
       />
 
       <SystemUpdateModal
@@ -721,7 +758,11 @@ export default function App() {
         onClose={() => setUpdateModalOpen(false)}
         onCompleted={() => {
           checkUpdates();
+          fetchWhatsNewState()
+            .then((wn) => setWhatsNewState(wn))
+            .catch(() => {});
         }}
+        onOpenWhatsNew={() => setWhatsNewOpen(true)}
       />
 
       <TerminalModal
@@ -769,6 +810,29 @@ export default function App() {
       <WebUiPreviewModal
         app={webUiPreviewApp}
         onClose={() => setWebUiPreviewApp(null)}
+      />
+
+      <WhatsNewModal
+        isOpen={whatsNewOpen}
+        appVersion={whatsNewState.appVersion}
+        previousVersion={whatsNewState.previousVersion}
+        justUpdated={whatsNewState.justUpdated}
+        updatedAt={whatsNewState.updatedAt}
+        onDismiss={(ackVersion) => {
+          setWhatsNewOpen(false);
+          if (whatsNewState.justUpdated || whatsNewState.lastSeenVersion !== ackVersion) {
+            acknowledgeWhatsNew(ackVersion)
+              .then((next) => setWhatsNewState(next))
+              .catch(() => {
+                setWhatsNewState((prev) => ({
+                  ...prev,
+                  justUpdated: false,
+                  lastSeenVersion: ackVersion,
+                }));
+              });
+          }
+        }}
+        onOpenUpdatesSettings={() => openSettingsTab('updates')}
       />
     </div>
   );

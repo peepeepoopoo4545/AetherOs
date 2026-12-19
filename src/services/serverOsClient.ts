@@ -3,6 +3,7 @@ import {
   INITIAL_MOCK_APPS,
   INITIAL_MOCK_STATS,
 } from '../data/appCatalog';
+import { CURRENT_APP_VERSION } from '../data/changelog';
 import {
   AppCatalogTemplate,
   AppOverride,
@@ -28,6 +29,7 @@ import {
   SystemStats,
   SystemVersionInfo,
   UiStyleKey,
+  WhatsNewState,
 } from '../types/serverOs';
 import { applyGpuPassthrough, sanitizeAppSlug } from '../utils/composeGpu';
 import {
@@ -70,6 +72,32 @@ let mockApps: InstalledApp[] = structuredClone(INITIAL_MOCK_APPS);
 
 let mockCommitSha = 'a4f8c219d04b77f8e31099c4d102a5b6f38910e1';
 const MOCK_LATEST_SHA = 'e93b7104c812ab44d7f921088a41e3c51f22b980';
+const LAST_SEEN_VERSION_KEY = 'aetheros-last-seen-version';
+let mockJustUpdated = false;
+let mockPreviousVersion = '1.4.0';
+let mockUpdatedAt = '';
+
+function readMockLastSeenVersion(): string {
+  try {
+    const saved = window.localStorage.getItem(LAST_SEEN_VERSION_KEY);
+    if (saved) return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return CURRENT_APP_VERSION;
+}
+
+function getMockWhatsNewState(): WhatsNewState {
+  const lastSeenVersion = readMockLastSeenVersion();
+  const justUpdated = mockJustUpdated || (Boolean(lastSeenVersion) && lastSeenVersion !== CURRENT_APP_VERSION);
+  return {
+    appVersion: CURRENT_APP_VERSION,
+    previousVersion: mockJustUpdated ? mockPreviousVersion : lastSeenVersion !== CURRENT_APP_VERSION ? lastSeenVersion : '',
+    lastSeenVersion,
+    justUpdated,
+    updatedAt: mockUpdatedAt,
+  };
+}
 
 function readInitialMockAccent(): MaterialAccentKey {
   try {
@@ -991,18 +1019,71 @@ export async function fetchInstalledApps(): Promise<InstalledApp[]> {
   return data.apps;
 }
 
+export async function fetchHostUsedPorts(): Promise<
+  { port: number; protocol: 'tcp' | 'udp'; service: string }[]
+> {
+  if (IS_MOCK_MODE) {
+    const used: { port: number; protocol: 'tcp' | 'udp'; service: string }[] = [
+      { port: 22, protocol: 'tcp', service: 'sshd' },
+      { port: 8080, protocol: 'tcp', service: 'aetheros' },
+    ];
+    for (const app of mockApps) {
+      if (app.status !== 'running') continue;
+      for (const p of app.ports || []) {
+        used.push({
+          port: Number(p.hostPort),
+          protocol: p.protocol === 'udp' ? 'udp' : 'tcp',
+          service: app.name,
+        });
+      }
+    }
+    return used;
+  }
+  const data = await apiFetch<{
+    ports: { port: number; protocol: 'tcp' | 'udp'; service: string }[];
+  }>('/api/system/ports');
+  return data.ports || [];
+}
+
 export async function installAppFromStore(params: {
   template: AppCatalogTemplate;
   composeYaml: string;
   gpuEnabled: boolean;
   protocol?: 'http' | 'https';
+  webPort?: number | null;
+  ports?: PortMapping[];
+  env?: { key: string; value: string; sensitive?: boolean }[];
+  onProgress?: (ev: StreamProgressEvent) => void;
 }): Promise<InstalledApp[]> {
   const effectiveProtocol: 'http' | 'https' =
     params.protocol === 'https' || params.template.defaultProtocol === 'https' ? 'https' : 'http';
+  const effectivePorts = params.ports ?? params.template.ports;
+  const effectiveWebPort =
+    params.webPort !== undefined
+      ? params.webPort
+      : params.template.webPort || effectivePorts[0]?.hostPort || null;
 
   if (IS_MOCK_MODE) {
-    await new Promise((r) => setTimeout(r, 450));
     const slug = sanitizeAppSlug(params.template.slug);
+    const stackPath = `/opt/aetheros/stacks/${slug}/docker-compose.yml`;
+    const steps: StreamProgressEvent[] = [
+      { step: 'prepare', message: `Preparing stack directory /opt/aetheros/stacks/${slug}...` },
+      { step: 'compose', message: `Wrote ${stackPath}` },
+      {
+        step: 'volumes',
+        message: `Verified host volume directories under /opt/aetheros/appdata/${slug}.`,
+      },
+      ...(params.gpuEnabled
+        ? [{ step: 'gpu', message: 'Enabled NVIDIA Container Toolkit + /dev/dri GPU passthrough.' }]
+        : []),
+      { step: 'pull', message: `Pulling ${params.template.image}...` },
+      { step: 'start', message: `Starting ${params.template.name} container stack...` },
+    ];
+    for (const ev of steps) {
+      params.onProgress?.(ev);
+      await new Promise((r) => setTimeout(r, 220));
+    }
+
     const finalYaml = applyGpuPassthrough(params.composeYaml, params.gpuEnabled, {
       hasNvidia: mockStats.gpu.hasNvidia,
       hasDri: mockStats.gpu.hasDri,
@@ -1010,37 +1091,37 @@ export async function installAppFromStore(params: {
 
     const existingIdx = mockApps.findIndex((a) => a.slug === slug);
     const nowTs = new Date().toISOString();
-    const port = params.template.webPort || params.template.ports[0]?.hostPort || null;
     const newEntry: InstalledApp = {
       id: existingIdx >= 0 ? mockApps[existingIdx].id : `${slug}-${Math.random().toString(16).slice(2, 8)}`,
       slug,
       name: params.template.name,
       image: params.template.image,
       category: params.template.category,
+      icon: params.template.icon,
       description: params.template.description,
       status: 'running',
       gpuEnabled: params.gpuEnabled,
       gpuMode: params.gpuEnabled ? 'both' : 'none',
-      webPort: port,
-      webUrl: port ? `${effectiveProtocol}://${mockStats.ipAddress}:${port}` : null,
+      webPort: effectiveWebPort,
+      webUrl: effectiveWebPort ? `${effectiveProtocol}://${mockStats.ipAddress}:${effectiveWebPort}` : null,
       override:
         effectiveProtocol === 'https'
-          ? { protocol: 'https', primaryPort: port, customUrl: '' }
+          ? { protocol: 'https', primaryPort: effectiveWebPort, customUrl: '' }
           : undefined,
       uptime: 'Up less than a minute',
       cpuPercent: 1.8,
       memoryMb: params.gpuEnabled ? 640 : 280,
-      ports: params.template.ports,
-      env: params.template.env,
+      ports: effectivePorts,
+      env: params.env ?? params.template.env,
       composeYaml: finalYaml,
-      composePath: `/opt/server-os/apps/${slug}/docker-compose.yml`,
+      composePath: stackPath,
       logs: [
         `${nowTs} [INFO] Pulling ${params.template.image} via Docker Compose...`,
-        `${nowTs} [INFO] Wrote /opt/server-os/apps/${slug}/docker-compose.yml`,
+        `${nowTs} [INFO] Wrote ${stackPath}`,
         params.gpuEnabled
           ? `${nowTs} [INFO] Injected NVIDIA GPU reservation + /dev/dri device passthrough`
           : `${nowTs} [INFO] Configured CPU-only runtime profile`,
-        `${nowTs} [INFO] Container ${slug} started${port ? ` on ${effectiveProtocol} port ${port}` : ''}`,
+        `${nowTs} [INFO] Container ${slug} started${effectiveWebPort ? ` on ${effectiveProtocol} port ${effectiveWebPort}` : ''}`,
       ],
     };
 
@@ -1066,7 +1147,85 @@ export async function installAppFromStore(params: {
     } else {
       mockApps = [newEntry, ...mockApps];
     }
+    params.onProgress?.({
+      step: 'done',
+      done: true,
+      message: `${params.template.name} is deployed and running.`,
+    });
     return structuredClone(mockApps);
+  }
+
+  if (params.onProgress) {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson',
+    };
+    if (inMemoryToken) {
+      headers.Authorization = `Bearer ${inMemoryToken}`;
+    }
+    const resp = await fetch('/api/apps/install', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({
+        appId: params.template.slug,
+        name: params.template.name,
+        composeYaml: params.composeYaml,
+        gpuEnabled: params.gpuEnabled,
+        webPort: effectiveWebPort,
+        protocol: effectiveProtocol,
+        stream: true,
+      }),
+    });
+
+    if (!resp.ok || !resp.body) {
+      const errText = await resp.text().catch(() => '');
+      let msg = `Installation failed (${resp.status})`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        if (errText) msg = errText;
+      }
+      throw new Error(msg);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let failedMsg: string | null = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        try {
+          const ev = JSON.parse(line) as StreamProgressEvent;
+          params.onProgress(ev);
+          if (ev.error) failedMsg = ev.message || 'Installation failed.';
+        } catch {
+          params.onProgress({ step: 'docker', message: line });
+        }
+      }
+    }
+    if (buffer.trim()) {
+      try {
+        const ev = JSON.parse(buffer.trim()) as StreamProgressEvent;
+        params.onProgress(ev);
+        if (ev.error) failedMsg = ev.message || 'Installation failed.';
+      } catch {
+        params.onProgress({ step: 'docker', message: buffer.trim() });
+      }
+    }
+    if (failedMsg) {
+      throw new Error(failedMsg);
+    }
+    return fetchInstalledApps();
   }
 
   await apiFetch('/api/apps/install', {
@@ -1076,7 +1235,7 @@ export async function installAppFromStore(params: {
       name: params.template.name,
       composeYaml: params.composeYaml,
       gpuEnabled: params.gpuEnabled,
-      webPort: params.template.webPort,
+      webPort: effectiveWebPort,
       protocol: effectiveProtocol,
     }),
   });
@@ -1913,11 +2072,36 @@ export async function deleteSmbShare(name: string): Promise<SmbShareListResponse
   return fetchSmbShares();
 }
 
-// --- GitHub Auto-Update & Self-Updater ---
+// --- GitHub Auto-Update, Release Notes & Self-Updater ---
+export async function fetchWhatsNewState(): Promise<WhatsNewState> {
+  if (IS_MOCK_MODE) {
+    return getMockWhatsNewState();
+  }
+  return apiFetch<WhatsNewState>('/api/system/whats-new');
+}
+
+export async function acknowledgeWhatsNew(version?: string): Promise<WhatsNewState> {
+  const targetVersion = version || CURRENT_APP_VERSION;
+  if (IS_MOCK_MODE) {
+    mockJustUpdated = false;
+    try {
+      window.localStorage.setItem(LAST_SEEN_VERSION_KEY, targetVersion);
+    } catch {
+      // Ignore storage access errors
+    }
+    return getMockWhatsNewState();
+  }
+  return apiFetch<WhatsNewState>('/api/system/whats-new/ack', {
+    method: 'POST',
+    body: JSON.stringify({ version: targetVersion }),
+  });
+}
+
 export async function fetchSystemVersion(repoOverride?: string): Promise<SystemVersionInfo> {
   if (IS_MOCK_MODE) {
     const repo = repoOverride ? normalizeGithubRepo(repoOverride) : mockSettings.updates.githubRepo;
     const isUpToDate = mockCommitSha === MOCK_LATEST_SHA;
+    const whatsNew = getMockWhatsNewState();
     return {
       configured: Boolean(repo),
       repo,
@@ -1926,9 +2110,10 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'feat(settings): add Cloudflare Tunnel manager & live container resource caps',
-      latestDate: '2026-12-17T18:15:00Z',
+        : 'feat(store): 51-app curated catalog & post-update release notes (v1.5.0)',
+      latestDate: '2026-12-19T18:15:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
+      ...whatsNew,
     };
   }
   const qs = repoOverride ? `?repo=${encodeURIComponent(repoOverride)}` : '';
@@ -1958,6 +2143,9 @@ export async function runSystemUpdate(
       onProgress(step);
     }
     mockCommitSha = MOCK_LATEST_SHA;
+    mockPreviousVersion = '1.4.0';
+    mockJustUpdated = true;
+    mockUpdatedAt = new Date().toISOString();
     return last;
   }
 

@@ -85,12 +85,40 @@ export interface AppOverride {
   customUrl: string;
 }
 
+export type AppCategory =
+  | 'Media & Entertainment'
+  | 'Arr Stack & Downloads'
+  | 'AI & Local LLMs'
+  | 'Cloud, Photos & Productivity'
+  | 'Networking & Security'
+  | 'Smart Home & Monitoring'
+  | 'Game Servers'
+  | 'Media'
+  | 'AI & ML'
+  | 'Cloud'
+  | 'Network'
+  | 'Utilities';
+
+export interface VolumeMapping {
+  hostPath: string;
+  containerPath: string;
+  readOnly?: boolean;
+  label?: string;
+}
+
+export interface PortConflictInfo {
+  port: number;
+  protocol: 'tcp' | 'udp';
+  source: string;
+  kind: 'container' | 'system';
+}
+
 export interface InstalledApp {
   id: string;
   slug: string;
   name: string;
   image: string;
-  category: 'Media' | 'AI & ML' | 'Cloud' | 'Network' | 'Utilities';
+  category: AppCategory;
   description: string;
   status: ContainerStatus;
   gpuEnabled: boolean;
@@ -108,6 +136,7 @@ export interface InstalledApp {
   override?: AppOverride;
   memoryLimitMb?: number | null;
   cpuLimit?: number | null;
+  icon?: string;
 }
 
 export interface AppCatalogTemplate {
@@ -116,15 +145,24 @@ export interface AppCatalogTemplate {
   name: string;
   tagline: string;
   description: string;
-  category: 'Media' | 'AI & ML' | 'Cloud' | 'Network' | 'Utilities';
+  category: AppCategory;
+  icon?: string;
+  tags?: string[];
   image: string;
   webPort: number;
+  defaultPort?: number;
   defaultProtocol?: 'http' | 'https';
   defaultGpuEnabled: boolean;
+  requiresGpu?: boolean;
   gpuBenefit: string;
   ports: PortMapping[];
+  volumes?: VolumeMapping[];
   env: EnvVarItem[];
+  isMultiContainer?: boolean;
+  serviceCount?: number;
+  resourceBadge?: 'Low RAM' | 'Medium' | 'High RAM' | 'GPU Ready';
   composeYaml: string;
+  composeTemplate?: string;
 }
 
 export interface DockerHubResult {
@@ -278,6 +316,19 @@ export interface SystemVersionInfo {
   latestMessage: string;
   latestDate: string;
   updateAvailable: boolean;
+  appVersion?: string;
+  previousVersion?: string;
+  lastSeenVersion?: string;
+  justUpdated?: boolean;
+  updatedAt?: string;
+}
+
+export interface WhatsNewState {
+  appVersion: string;
+  previousVersion: string;
+  lastSeenVersion: string;
+  justUpdated: boolean;
+  updatedAt: string;
 }
 
 export interface StreamProgressEvent {

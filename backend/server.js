@@ -16,6 +16,7 @@ import {
   applyPortsToCompose,
   demuxDockerLogs,
   detectGpuInCompose,
+  extractHostVolumePaths,
   resolveSafeAppDir,
   sanitizeAppSlug,
   validateContainerId,
@@ -73,6 +74,8 @@ dotenv.config({ path: ENV_PATH });
 
 const PORT = Number(process.env.PORT) || 8080;
 let APPS_BASE_DIR = path.resolve(process.env.APPS_BASE_DIR || '/opt/server-os/apps');
+const STACKS_BASE_DIR = path.resolve(process.env.AETHEROS_STACKS_DIR || '/opt/aetheros/stacks');
+const APPDATA_BASE_DIR = path.resolve(process.env.AETHEROS_APPDATA_DIR || '/opt/aetheros/appdata');
 const DEFAULT_BACKUP_DIR = path.resolve(process.env.BACKUP_BASE_DIR || '/opt/server-os/backups');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const AUTH_HASH_FILE = path.resolve(ROOT_DIR, '.admin-hash');
@@ -80,6 +83,7 @@ const SESSIONS_FILE = path.resolve(ROOT_DIR, '.sessions.json');
 const OVERRIDES_FILE = path.resolve(ROOT_DIR, 'app-overrides.json');
 const SETTINGS_FILE = path.resolve(ROOT_DIR, 'settings.json');
 const GIT_COMMIT_FILE = path.resolve(ROOT_DIR, '.git-commit');
+const JUST_UPDATED_FILE = path.resolve(ROOT_DIR, '.just-updated');
 const SMB_CONF_PATH = '/etc/samba/smb.conf';
 const TUNNEL_CONTAINER_NAME = 'aetheros-cloudflared';
 
@@ -123,6 +127,7 @@ const DEFAULT_SETTINGS = {
   backupDir: DEFAULT_BACKUP_DIR,
   githubRepo: process.env.GITHUB_REPO || '',
   githubBranch: process.env.GITHUB_BRANCH || 'main',
+  lastSeenVersion: '',
 };
 const VALID_UI_STYLES = [
   'zen-minimal',
@@ -197,7 +202,7 @@ function persistEnvUpdates(updates) {
 const SESSION_COOKIE_NAME = 'aetheros_session';
 const SESSION_TTL_SEC = 24 * 60 * 60;
 const SESSION_TTL_MS = SESSION_TTL_SEC * 1000;
-const PASSIVE_AUTH_PATHS = new Set(['/api/stats', '/api/system/version', '/api/auth/status']);
+const PASSIVE_AUTH_PATHS = new Set(['/api/stats', '/api/system/version', '/api/system/whats-new', '/api/auth/status']);
 const activeSessions = new Map();
 const loginAttempts = new Map();
 const LOGIN_MAX_FAILURES = 5;
@@ -1599,7 +1604,106 @@ app.get('/api/apps', requireAuth, async (req, res) => {
   }
 });
 
+function parseSsListeningPorts(stdout) {
+  const ports = [];
+  const seen = new Set();
+  for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('Netid')) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 5) continue;
+    const protoRaw = parts[0].toLowerCase();
+    const protocol = protoRaw.startsWith('udp') ? 'udp' : protoRaw.startsWith('tcp') ? 'tcp' : null;
+    if (!protocol) continue;
+    const localAddr = parts[4] || '';
+    const lastColon = localAddr.lastIndexOf(':');
+    if (lastColon === -1) continue;
+    const port = Number(localAddr.slice(lastColon + 1));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+    const key = `${port}/${protocol}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const procMatch = line.match(/users:\(\("([^"]+)"/);
+    const service = procMatch ? procMatch[1] : 'System service';
+    ports.push({ port, protocol, service });
+  }
+  return ports;
+}
+
+app.get('/api/system/ports', requireAuth, async (_req, res) => {
+  const ports = [];
+  const seen = new Set();
+  try {
+    const { stdout } = await execFileAsync('ss', ['-tulnp'], { timeout: 5000 });
+    for (const item of parseSsListeningPorts(stdout)) {
+      const key = `${item.port}/${item.protocol}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        ports.push(item);
+      }
+    }
+  } catch {
+    // ss may not be available in minimal containers; fall back to Docker container ports below
+  }
+
+  try {
+    const containers = await docker.listContainers({ all: false });
+    for (const ctr of containers) {
+      const name = (ctr.Names?.[0] || ctr.Id.slice(0, 12)).replace(/^\//, '');
+      for (const p of ctr.Ports || []) {
+        if (!p.PublicPort) continue;
+        const protocol = p.Type === 'udp' ? 'udp' : 'tcp';
+        const key = `${p.PublicPort}/${protocol}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          ports.push({ port: Number(p.PublicPort), protocol, service: name });
+        }
+      }
+    }
+  } catch {
+    // Ignore Docker query failure if daemon is unreachable
+  }
+
+  return res.json({ ports });
+});
+
+function ensureSafeHostVolumeDirs(composeYaml) {
+  const created = [];
+  const hostPaths = extractHostVolumePaths(composeYaml);
+  for (const rawHostPath of hostPaths) {
+    // Skip socket/device/system config mounts that should never be mkdir'd
+    if (
+      rawHostPath.startsWith('/var/run/') ||
+      rawHostPath.startsWith('/dev/') ||
+      rawHostPath.startsWith('/etc/') ||
+      rawHostPath.startsWith('/proc/') ||
+      rawHostPath.startsWith('/sys/')
+    ) {
+      continue;
+    }
+    try {
+      if (fs.existsSync(rawHostPath)) continue;
+      if (isCriticalOrSymlinkProtected(rawHostPath)) continue;
+      fs.mkdirSync(rawHostPath, { recursive: true });
+      created.push(rawHostPath);
+    } catch {
+      // Leave non-creatable optional mounts (e.g. unmounted media pool) for Docker to report clearly
+    }
+  }
+  return created;
+}
+
 app.post('/api/apps/install', requireAuth, async (req, res) => {
+  const wantsStream =
+    Boolean(req.body?.stream) ||
+    String(req.headers.accept || '').includes('application/x-ndjson');
+
+  const emit = (payload) => {
+    if (wantsStream && !res.writableEnded) {
+      res.write(`${JSON.stringify(payload)}\n`);
+    }
+  };
+
   try {
     const { appId, name, composeYaml, gpuEnabled, protocol, webPort } = req.body || {};
     if (typeof composeYaml !== 'string' || !composeYaml.trim()) {
@@ -1607,8 +1711,19 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     }
 
     const slug = sanitizeAppSlug(appId || name || 'custom-app');
-    const appDir = resolveSafeAppDir(APPS_BASE_DIR, slug);
-    fs.mkdirSync(appDir, { recursive: true });
+    const stackDir = resolveSafeAppDir(STACKS_BASE_DIR, slug);
+    const appDataDir = resolveSafeAppDir(APPDATA_BASE_DIR, slug);
+
+    if (wantsStream) {
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+    }
+
+    emit({ step: 'prepare', message: `Preparing stack directory ${stackDir}...` });
+    fs.mkdirSync(stackDir, { recursive: true });
+    fs.mkdirSync(appDataDir, { recursive: true });
 
     const hostGpu = await detectHostGpuCapabilities();
     const capabilities = {
@@ -1617,14 +1732,44 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     };
 
     const finalYaml = applyGpuPassthrough(composeYaml, Boolean(gpuEnabled), capabilities);
-    const composePath = path.join(appDir, 'docker-compose.yml');
+    const composePath = path.join(stackDir, 'docker-compose.yml');
     fs.writeFileSync(composePath, finalYaml, 'utf8');
+    emit({ step: 'compose', message: `Wrote ${composePath}` });
 
-    const { stdout, stderr } = await execFileAsync(
-      'docker',
-      ['compose', '-f', composePath, 'up', '-d'],
-      { cwd: appDir, timeout: 180000 },
-    );
+    const createdDirs = ensureSafeHostVolumeDirs(finalYaml);
+    if (createdDirs.length > 0) {
+      emit({
+        step: 'volumes',
+        message: `Created ${createdDirs.length} host volume director${createdDirs.length === 1 ? 'y' : 'ies'}.`,
+      });
+    }
+
+    if (gpuEnabled && (capabilities.hasNvidia || capabilities.hasDri)) {
+      emit({
+        step: 'gpu',
+        message: `Enabled GPU passthrough (${capabilities.hasNvidia ? 'NVIDIA runtime' : ''}${capabilities.hasNvidia && capabilities.hasDri ? ' + ' : ''}${capabilities.hasDri ? '/dev/dri' : ''}).`,
+      });
+    }
+
+    emit({ step: 'deploy', message: `Running docker compose up -d for ${slug}...` });
+
+    let output = '';
+    if (wantsStream) {
+      await runCommandStreaming('docker', ['compose', '-f', composePath, 'up', '-d'], {
+        env: process.env,
+        onLine: (line) => {
+          output += `${line}\n`;
+          emit({ step: 'docker', message: line });
+        },
+      });
+    } else {
+      const { stdout, stderr } = await execFileAsync(
+        'docker',
+        ['compose', '-f', composePath, 'up', '-d'],
+        { cwd: stackDir, timeout: 300000 },
+      );
+      output = `${stdout}\n${stderr}`.trim();
+    }
 
     if (protocol === 'https' || protocol === 'http') {
       const safePort =
@@ -1643,14 +1788,34 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     }
 
     const detected = detectGpuInCompose(finalYaml);
-    return res.json({
+    const resultPayload = {
       ok: true,
       slug,
       composePath,
       gpuEnabled: detected.enabled,
-      output: `${stdout}\n${stderr}`.trim(),
-    });
+      output: output.trim(),
+    };
+
+    if (wantsStream) {
+      emit({
+        step: 'done',
+        done: true,
+        message: `${name || slug} is deployed and running.`,
+        ...resultPayload,
+      });
+      return res.end();
+    }
+    return res.json(resultPayload);
   } catch (err) {
+    if (wantsStream) {
+      emit({
+        step: 'error',
+        error: true,
+        done: true,
+        message: `Installation failed: ${err.message}`,
+      });
+      return res.end();
+    }
     return res.status(500).json({ error: `Installation failed: ${err.message}` });
   }
 });
@@ -2916,7 +3081,93 @@ app.delete('/api/backups/:filename', requireAuth, (req, res) => {
   }
 });
 
-// --- Protected GitHub Version Check & One-Click Self-Updater ---
+// --- Protected GitHub Version Check, Release Notes State & One-Click Self-Updater ---
+function readLocalAppVersion() {
+  try {
+    const pkgPath = path.join(ROOT_DIR, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
+        return parsed.version.trim().replace(/^v/i, '');
+      }
+    }
+  } catch {
+    // Ignore unreadable package.json
+  }
+  return '1.5.0';
+}
+
+function readJustUpdatedMarker() {
+  try {
+    if (!fs.existsSync(JUST_UPDATED_FILE)) return null;
+    const raw = fs.readFileSync(JUST_UPDATED_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        fromVersion: typeof parsed.fromVersion === 'string' ? parsed.fromVersion : '',
+        toVersion: typeof parsed.toVersion === 'string' ? parsed.toVersion : '',
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      };
+    }
+  } catch {
+    // Ignore corrupt marker
+  }
+  return null;
+}
+
+function writeJustUpdatedMarker(fromVersion, toVersion) {
+  try {
+    saveJsonFile(JUST_UPDATED_FILE, {
+      fromVersion: String(fromVersion || ''),
+      toVersion: String(toVersion || readLocalAppVersion()),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Non-fatal if marker cannot be written
+  }
+}
+
+function clearJustUpdatedMarker() {
+  try {
+    if (fs.existsSync(JUST_UPDATED_FILE)) {
+      fs.unlinkSync(JUST_UPDATED_FILE);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+function getWhatsNewState() {
+  const settings = getSettings();
+  const appVersion = readLocalAppVersion();
+  const lastSeenVersion = typeof settings.lastSeenVersion === 'string' ? settings.lastSeenVersion.trim() : '';
+  const marker = readJustUpdatedMarker();
+  const versionChanged = Boolean(lastSeenVersion && lastSeenVersion !== appVersion);
+  const justUpdated = Boolean(marker || versionChanged);
+  return {
+    appVersion,
+    previousVersion: marker?.fromVersion || (versionChanged ? lastSeenVersion : ''),
+    lastSeenVersion,
+    justUpdated,
+    updatedAt: marker?.updatedAt || '',
+  };
+}
+
+app.get('/api/system/whats-new', requireAuth, (req, res) => {
+  return res.json(getWhatsNewState());
+});
+
+app.post('/api/system/whats-new/ack', requireAuth, (req, res) => {
+  const appVersion = readLocalAppVersion();
+  const bodyVersion =
+    req.body && typeof req.body.version === 'string' && req.body.version.trim()
+      ? req.body.version.trim().replace(/^v/i, '')
+      : appVersion;
+  updateSettings({ lastSeenVersion: bodyVersion });
+  clearJustUpdatedMarker();
+  return res.json(getWhatsNewState());
+});
+
 app.get('/api/system/version', requireAuth, async (req, res) => {
   try {
     const settings = getSettings();
@@ -2927,6 +3178,7 @@ app.get('/api/system/version', requireAuth, async (req, res) => {
     const repo = rawRepo ? normalizeGithubRepo(rawRepo) : '';
     const branch = validateGithubBranch(settings.githubBranch || process.env.GITHUB_BRANCH || 'main');
     const currentCommit = await readLocalCommitSha();
+    const whatsNew = getWhatsNewState();
 
     if (!repo) {
       return res.json({
@@ -2938,6 +3190,7 @@ app.get('/api/system/version', requireAuth, async (req, res) => {
         latestMessage: 'Set GITHUB_REPO (owner/repo) to enable automatic GitHub update checks.',
         latestDate: '',
         updateAvailable: false,
+        ...whatsNew,
       });
     }
 
@@ -2973,6 +3226,7 @@ app.get('/api/system/version', requireAuth, async (req, res) => {
       latestMessage,
       latestDate,
       updateAvailable,
+      ...whatsNew,
     });
   } catch (err) {
     return res.status(500).json({ error: `Failed to check GitHub version: ${err.message}` });
@@ -2997,6 +3251,7 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
     }
     const branch = validateGithubBranch(settings.githubBranch || process.env.GITHUB_BRANCH || 'main');
 
+    const previousVersion = readLocalAppVersion();
     emit('pulling', 'Pulling latest changes from GitHub...');
     let newCommit = '';
 
@@ -3054,6 +3309,8 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
             '.git',
             '--exclude',
             '.git-commit',
+            '--exclude',
+            '.just-updated',
             '--exclude',
             '.playwright-cli',
             '--exclude',
@@ -3117,6 +3374,8 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
     if (newCommit) {
       fs.writeFileSync(GIT_COMMIT_FILE, `${newCommit}\n`, 'utf8');
     }
+    const newVersion = readLocalAppVersion();
+    writeJustUpdatedMarker(previousVersion, newVersion);
 
     emit('restarting', 'Restarting AetherOS...', { done: true, newCommit });
     res.end();

@@ -8,6 +8,7 @@ interface SystemUpdateModalProps {
   versionInfo: SystemVersionInfo | null;
   onClose: () => void;
   onCompleted: () => void;
+  onOpenWhatsNew?: () => void;
 }
 
 const UPDATE_STAGES = [
@@ -22,6 +23,7 @@ export function SystemUpdateModal({
   versionInfo,
   onClose,
   onCompleted,
+  onOpenWhatsNew,
 }: SystemUpdateModalProps) {
   const [currentStep, setCurrentStep] = useState<string>('pulling');
   const [events, setEvents] = useState<StreamProgressEvent[]>([]);
@@ -173,12 +175,25 @@ export function SystemUpdateModal({
         )}
 
         {(finished || failedMessage) && (
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            {finished && onOpenWhatsNew && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWhatsNew();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-primary-container)] px-4 py-2 text-xs font-semibold text-[var(--md-on-primary-container)] cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                View What&rsquo;s New
+              </button>
+            )}
             {finished && !IS_MOCK_MODE && (
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="rounded-full bg-[var(--md-primary)] px-5 py-2 text-xs font-semibold text-[var(--md-on-primary)]"
+                className="rounded-full bg-[var(--md-primary)] px-5 py-2 text-xs font-semibold text-[var(--md-on-primary)] cursor-pointer"
               >
                 Reload Now
               </button>
@@ -186,7 +201,7 @@ export function SystemUpdateModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full bg-white/[0.11] px-5 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
+              className="rounded-full bg-white/[0.11] px-5 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19] cursor-pointer"
             >
               Close
             </button>
