@@ -416,6 +416,12 @@ export default function App() {
     if (result.accentKey in MATERIAL_ACCENTS) {
       setAccentKey(result.accentKey);
     }
+    if (result.uiStyle && result.uiStyle in UI_STYLES) {
+      setUiStyle(result.uiStyle);
+    }
+    if (typeof result.animationsEnabled === 'boolean') {
+      setAnimationsEnabled(result.animationsEnabled);
+    }
     if (result.appsBaseDir) {
       setAppsBaseDir(result.appsBaseDir);
     }
@@ -636,9 +642,6 @@ export default function App() {
           onOpenFiles={() => setFilesOpen(true)}
           onOpenLogs={handleOpenLogsFromDock}
           onOpenTerminal={() => setTerminalState({ open: true, mode: 'host' })}
-          onToggleGpuFilter={() =>
-            setFilterMode((prev) => (prev === 'gpu' ? 'all' : 'gpu'))
-          }
           onOpenSettings={() => openSettingsTab('general')}
         />
       </div>
@@ -754,7 +757,11 @@ export default function App() {
         isOpen={(!IS_MOCK_MODE && authStatus.requiresSetup) || (IS_MOCK_MODE && setupPreviewOpen)}
         isPreview={IS_MOCK_MODE && setupPreviewOpen}
         accentKey={accentKey}
+        uiStyle={uiStyle}
+        animationsEnabled={animationsEnabled}
         onChangeAccent={handleChangeAccent}
+        onChangeUiStyle={handleChangeUiStyle}
+        onChangeAnimationsEnabled={handleChangeAnimationsEnabled}
         onCompleted={handleWizardCompleted}
         onClosePreview={() => setSetupPreviewOpen(false)}
       />

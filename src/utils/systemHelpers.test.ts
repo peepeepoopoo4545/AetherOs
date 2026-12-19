@@ -4,10 +4,13 @@ import * as yaml from 'js-yaml';
 import {
   applyResourceLimitsToCompose,
   extractCloudflareTunnelToken,
+  isLegacyPascalOrOlderNvidia,
   normalizeGithubRepo,
   parseAetherSmbShares,
   parseDockerStatsOutput,
+  parseLspciGpuOutput,
   parseUfwStatusOutput,
+  parseUbuntuDriversOutput,
   removeAetherSmbShare,
   resolveEffectiveWebUrl,
   updateEnvFileContent,
@@ -195,4 +198,40 @@ test('validateAppsBaseDir allows safe absolute paths and rejects traversal or OS
   assert.throws(() => validateAppsBaseDir('/etc'));
   assert.throws(() => validateAppsBaseDir('/etc/aether'));
   assert.throws(() => validateAppsBaseDir('/var'));
+});
+
+test('parseLspciGpuOutput extracts NVIDIA, AMD, and Intel GPU models and PCI IDs', () => {
+  const sample = [
+    '00:02.0 VGA compatible controller [0300]: Intel Corporation Alder Lake-S GT1 [UHD Graphics 770] [8086:4680] (rev 0c)',
+    '01:00.0 VGA compatible controller [0300]: NVIDIA Corporation GP107 [GeForce GTX 1050 Ti] [10de:1c82] (rev a1)',
+    '05:00.0 Display controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600] (rev c7)',
+    '00:1f.0 ISA bridge: Intel Corporation Device 7a84 (rev 11)',
+  ].join('\n');
+
+  const parsed = parseLspciGpuOutput(sample);
+  assert.deepEqual(parsed, [
+    { pciId: '00:02.0', vendor: 'intel', model: 'Intel UHD Graphics 770' },
+    { pciId: '01:00.0', vendor: 'nvidia', model: 'NVIDIA GeForce GTX 1050 Ti' },
+    { pciId: '05:00.0', vendor: 'amd', model: 'Radeon RX 6600' },
+  ]);
+});
+
+test('isLegacyPascalOrOlderNvidia and parseUbuntuDriversOutput filter out unsupported -open drivers for GTX 1050 Ti', () => {
+  assert.equal(isLegacyPascalOrOlderNvidia('NVIDIA GeForce GTX 1050 Ti'), true);
+  assert.equal(isLegacyPascalOrOlderNvidia('NVIDIA GeForce RTX 4070'), false);
+
+  const devicesOutput = [
+    'driver   : nvidia-driver-570-open - distro non-free recommended',
+    'driver   : nvidia-driver-550 - distro non-free',
+    'driver   : nvidia-driver-535 - distro non-free',
+    'driver   : nvidia-driver-550-server - distro non-free',
+  ].join('\n');
+
+  const pascalResult = parseUbuntuDriversOutput(devicesOutput, 'NVIDIA GeForce GTX 1050 Ti');
+  assert.equal(pascalResult.availablePackages.includes('nvidia-driver-570-open'), false);
+  assert.equal(pascalResult.recommendedPackage, 'nvidia-driver-550');
+
+  const modernResult = parseUbuntuDriversOutput(devicesOutput, 'NVIDIA GeForce RTX 4070');
+  assert.equal(modernResult.availablePackages.includes('nvidia-driver-570-open'), true);
+  assert.equal(modernResult.recommendedPackage, 'nvidia-driver-570-open');
 });

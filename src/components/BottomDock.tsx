@@ -1,5 +1,4 @@
 import {
-  Cpu,
   FolderOpen,
   LayoutGrid,
   ScrollText,
@@ -18,7 +17,6 @@ interface BottomDockProps {
   onOpenFiles: () => void;
   onOpenLogs: () => void;
   onOpenTerminal: () => void;
-  onToggleGpuFilter: () => void;
   onOpenSettings: () => void;
 }
 
@@ -31,7 +29,6 @@ export function BottomDock({
   onOpenFiles,
   onOpenLogs,
   onOpenTerminal,
-  onToggleGpuFilter,
   onOpenSettings,
 }: BottomDockProps) {
   return (
@@ -93,20 +90,6 @@ export function BottomDock({
         >
           <ScrollText size={16} aria-hidden="true" />
           <span className="hidden md:inline">Logs</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleGpuFilter}
-          className={`flex h-9 items-center gap-1.5 rounded-[var(--ui-control-radius)] px-2.5 text-xs font-medium transition-all duration-150 whitespace-nowrap shrink-0 sm:h-10 sm:px-3.5 cursor-pointer ${
-            activeFilter === 'gpu'
-              ? 'bg-white/16 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.34)] border border-white/22'
-              : 'border border-transparent text-white/75 hover:bg-white/10 hover:text-white'
-          }`}
-          aria-label="Filter GPU accelerated apps"
-        >
-          <Cpu size={16} aria-hidden="true" />
-          <span className="hidden md:inline">GPU</span>
         </button>
 
         <span className="mx-0.5 h-5 w-px bg-white/18 shrink-0" aria-hidden="true" />

@@ -206,6 +206,28 @@ export interface SetupMountedDrive {
   availableBytes: number;
 }
 
+export interface DetectedGpuDevice {
+  pciId: string;
+  vendor: GpuVendor;
+  model: string;
+}
+
+export interface GpuDriverStatus {
+  detected: boolean;
+  vendor: GpuVendor;
+  model: string;
+  pciId: string;
+  driverInstalled: boolean;
+  driverVersion: string;
+  containerToolkitInstalled: boolean;
+  recommendedPackage: string;
+  availablePackages: string[];
+  needsInstall: boolean;
+  requiresReboot: boolean;
+  message: string;
+  allGpus: DetectedGpuDevice[];
+}
+
 export interface SetupEnvironmentInfo {
   hostname: string;
   appsBaseDir: string;
@@ -217,6 +239,7 @@ export interface SetupEnvironmentInfo {
     totalGb: number;
   };
   gpu: GpuMetrics;
+  gpuDrivers?: GpuDriverStatus;
   mountedDrives: SetupMountedDrive[];
 }
 
@@ -224,6 +247,8 @@ export interface SetupCompletePayload {
   hostname: string;
   password: string;
   accentKey: MaterialAccentKey;
+  uiStyle?: UiStyleKey;
+  animationsEnabled?: boolean;
   appsBaseDir: string;
   defaultGpuForNewApps: boolean;
   cloudflareToken?: string;
@@ -235,6 +260,8 @@ export interface SetupCompleteResponse {
   hostname: string;
   appsBaseDir: string;
   accentKey: MaterialAccentKey;
+  uiStyle?: UiStyleKey;
+  animationsEnabled?: boolean;
   defaultGpuForNewApps: boolean;
   tunnel: {
     status: 'connected' | 'error' | 'skipped';

@@ -13,6 +13,7 @@ import {
   DrivesResponse,
   FileEntry,
   FileListingResponse,
+  GpuDriverStatus,
   HubInspectResult,
   InstalledApp,
   MaterialAccentKey,
@@ -708,6 +709,132 @@ export async function touchSession(): Promise<void> {
   await apiFetch('/api/auth/touch', { method: 'POST' });
 }
 
+let mockGpuDriverStatus: GpuDriverStatus = {
+  detected: true,
+  vendor: 'nvidia',
+  model: 'NVIDIA GeForce GTX 1050 Ti',
+  pciId: '01:00.0',
+  driverInstalled: false,
+  driverVersion: '',
+  containerToolkitInstalled: false,
+  recommendedPackage: 'nvidia-driver-550',
+  availablePackages: ['nvidia-driver-550', 'nvidia-driver-535'],
+  needsInstall: true,
+  requiresReboot: false,
+  message:
+    'Detected NVIDIA GeForce GTX 1050 Ti without active drivers. Install nvidia-driver-550 and NVIDIA Container Toolkit to enable hardware acceleration.',
+  allGpus: [
+    {
+      pciId: '01:00.0',
+      vendor: 'nvidia',
+      model: 'NVIDIA GeForce GTX 1050 Ti',
+    },
+  ],
+};
+
+export async function fetchGpuDriverStatus(): Promise<GpuDriverStatus> {
+  if (IS_MOCK_MODE) {
+    return structuredClone(mockGpuDriverStatus);
+  }
+  return apiFetch<GpuDriverStatus>('/api/gpu/drivers');
+}
+
+export async function installGpuDriversStream(params: {
+  packageName?: string;
+  setupMode?: boolean;
+  onProgress: (ev: StreamProgressEvent & { requiresReboot?: boolean }) => void;
+}): Promise<{ requiresReboot: boolean; message: string }> {
+  const targetPkg = params.packageName || mockGpuDriverStatus.recommendedPackage || 'nvidia-driver-550';
+
+  if (IS_MOCK_MODE) {
+    const steps: (StreamProgressEvent & { requiresReboot?: boolean })[] = [
+      { step: 'prepare', message: `Preparing driver installation for ${mockGpuDriverStatus.model}...` },
+      { step: 'apt', message: 'Reading package lists from Ubuntu repositories...' },
+      { step: 'driver', message: `Downloading and installing ${targetPkg} (proprietary, Pascal-compatible)...` },
+      { step: 'toolkit', message: 'Configuring NVIDIA Container Toolkit for Docker runtime...' },
+      {
+        step: 'done',
+        done: true,
+        requiresReboot: true,
+        message: `${targetPkg} and NVIDIA Container Toolkit installed! Reboot your server so the new kernel driver loads.`,
+      },
+    ];
+    for (const ev of steps) {
+      await new Promise((r) => setTimeout(r, 380));
+      params.onProgress(ev);
+    }
+    mockGpuDriverStatus = {
+      ...mockGpuDriverStatus,
+      driverInstalled: true,
+      driverVersion: targetPkg.replace(/^nvidia-driver-/, '') + '.120',
+      containerToolkitInstalled: true,
+      needsInstall: false,
+      requiresReboot: true,
+      message: `${mockGpuDriverStatus.model} drivers installed. Reboot recommended to activate the kernel module.`,
+    };
+    return {
+      requiresReboot: true,
+      message: steps[steps.length - 1].message,
+    };
+  }
+
+  const endpoint = params.setupMode ? '/api/setup/gpu/install' : '/api/gpu/drivers/install';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (!params.setupMode && inMemoryToken) {
+    headers.Authorization = `Bearer ${inMemoryToken}`;
+  }
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify({ packageName: params.packageName }),
+  });
+  if (!resp.ok || !resp.body) {
+    const errText = await resp.text().catch(() => '');
+    let msg = `GPU driver install failed (${resp.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.error) msg = parsed.error;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new Error(msg);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let lastMessage = 'GPU drivers installed.';
+  let requiresReboot = false;
+  let failed = false;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      try {
+        const ev = JSON.parse(line) as StreamProgressEvent & { requiresReboot?: boolean };
+        params.onProgress(ev);
+        if (ev.message) lastMessage = ev.message;
+        if (ev.requiresReboot) requiresReboot = true;
+        if (ev.error) failed = true;
+      } catch {
+        // Ignore malformed progress line
+      }
+    }
+  }
+
+  if (failed) {
+    throw new Error(lastMessage);
+  }
+  return { requiresReboot, message: lastMessage };
+}
+
 export async function fetchSetupEnvironment(): Promise<SetupEnvironmentInfo> {
   if (IS_MOCK_MODE) {
     return {
@@ -721,6 +848,7 @@ export async function fetchSetupEnvironment(): Promise<SetupEnvironmentInfo> {
         totalGb: mockStats.memory.totalGb,
       },
       gpu: structuredClone(mockStats.gpu),
+      gpuDrivers: structuredClone(mockGpuDriverStatus),
       mountedDrives: mockDrives.mounted
         .filter((d) => !d.protected)
         .map((d) => ({
@@ -754,6 +882,10 @@ export async function completeInitialSetup(
     mockDrives.appsBaseDir = safeAppsDir;
     mockSettings.general.hostname = safeHost;
     mockSettings.general.accentKey = payload.accentKey;
+    if (payload.uiStyle) mockSettings.general.uiStyle = payload.uiStyle;
+    if (typeof payload.animationsEnabled === 'boolean') {
+      mockSettings.general.animationsEnabled = payload.animationsEnabled;
+    }
     mockSettings.gpuDefaults.defaultGpuForNewApps = payload.defaultGpuForNewApps;
     let tunnelStatus: 'connected' | 'skipped' = 'skipped';
     let tunnelMessage = '';
@@ -780,6 +912,8 @@ export async function completeInitialSetup(
       hostname: safeHost,
       appsBaseDir: safeAppsDir,
       accentKey: payload.accentKey,
+      uiStyle: payload.uiStyle,
+      animationsEnabled: payload.animationsEnabled,
       defaultGpuForNewApps: payload.defaultGpuForNewApps,
       tunnel: {
         status: tunnelStatus,
@@ -794,6 +928,8 @@ export async function completeInitialSetup(
       hostname: safeHost,
       password: payload.password,
       accentKey: payload.accentKey,
+      uiStyle: payload.uiStyle,
+      animationsEnabled: payload.animationsEnabled,
       appsBaseDir: safeAppsDir,
       defaultGpuForNewApps: payload.defaultGpuForNewApps,
       cloudflareToken: cleanTunnelToken || undefined,

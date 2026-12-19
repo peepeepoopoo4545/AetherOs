@@ -53,6 +53,10 @@ import {
   validateAppsBaseDir,
   validateCustomLaunchUrl,
   validateGithubBranch,
+  DEFAULT_VENDOR_GPU_PACKAGES,
+  parseLspciGpuOutput,
+  parseUbuntuDriversOutput,
+  validateGpuDriverPackage,
   validateHostname,
   validateSmbShareName,
   validateTimezone,
@@ -879,17 +883,343 @@ async function startCloudflareTunnelContainer(token) {
   };
 }
 
+// --- GPU Driver Detection & Guided Ubuntu Installation ---
+let gpuDriverInstallInProgress = false;
+
+async function isDebPackageInstalled(pkgName) {
+  try {
+    const { stdout } = await execFileAsync('dpkg-query', ['-W', '-f=${Status}', pkgName], {
+      timeout: 3000,
+    });
+    return stdout.includes('install ok installed');
+  } catch {
+    return false;
+  }
+}
+
+async function detectGpuDriverStatus() {
+  const gpu = await detectHostGpuCapabilities();
+  let allGpus = [];
+  try {
+    const { stdout } = await execFileAsync('lspci', ['-nn'], { timeout: 4000 });
+    allGpus = parseLspciGpuOutput(stdout);
+  } catch {
+    try {
+      const { stdout } = await execFileAsync('lspci', [], { timeout: 4000 });
+      allGpus = parseLspciGpuOutput(stdout);
+    } catch {
+      allGpus = [];
+    }
+  }
+
+  const vendorPriority = { nvidia: 0, amd: 1, intel: 2 };
+  const primaryPci = [...allGpus].sort(
+    (a, b) => (vendorPriority[a.vendor] ?? 9) - (vendorPriority[b.vendor] ?? 9),
+  )[0];
+
+  const detected = Boolean(primaryPci || gpu.available);
+  const vendor = primaryPci?.vendor || (gpu.vendor !== 'none' ? gpu.vendor : 'none');
+  const model = primaryPci?.model || gpu.model || 'No GPU Detected';
+  const pciId = primaryPci?.pciId || '';
+
+  if (!detected || vendor === 'none') {
+    return {
+      detected: false,
+      vendor: 'none',
+      model: 'No GPU Detected',
+      pciId: '',
+      driverInstalled: false,
+      driverVersion: '',
+      containerToolkitInstalled: false,
+      recommendedPackage: '',
+      availablePackages: [],
+      needsInstall: false,
+      requiresReboot: false,
+      message: 'No dedicated NVIDIA, AMD, or Intel GPU was detected on this host.',
+      allGpus: [],
+    };
+  }
+
+  if (vendor === 'nvidia') {
+    const driverInstalled = Boolean(gpu.hasNvidia && gpu.driverVersion && gpu.driverVersion !== 'N/A');
+    const containerToolkitInstalled = await isDebPackageInstalled('nvidia-container-toolkit');
+
+    let availablePackages = [];
+    let recommendedPackage = '';
+    try {
+      const { stdout } = await execFileAsync('ubuntu-drivers', ['devices'], { timeout: 8000 });
+      const parsed = parseUbuntuDriversOutput(stdout, model);
+      availablePackages = parsed.availablePackages;
+      recommendedPackage = parsed.recommendedPackage;
+    } catch {
+      try {
+        const { stdout } = await execFileAsync('ubuntu-drivers', ['list'], { timeout: 8000 });
+        const parsed = parseUbuntuDriversOutput(stdout, model);
+        availablePackages = parsed.availablePackages;
+        recommendedPackage = parsed.recommendedPackage;
+      } catch {
+        availablePackages = DEFAULT_VENDOR_GPU_PACKAGES.nvidia;
+        recommendedPackage = DEFAULT_VENDOR_GPU_PACKAGES.nvidia[0];
+      }
+    }
+    if (availablePackages.length === 0) {
+      availablePackages = DEFAULT_VENDOR_GPU_PACKAGES.nvidia;
+      recommendedPackage = DEFAULT_VENDOR_GPU_PACKAGES.nvidia[0];
+    }
+
+    const needsInstall = !driverInstalled || !containerToolkitInstalled;
+    const message = !driverInstalled
+      ? `Detected ${model} without active drivers. Install ${recommendedPackage} and NVIDIA Container Toolkit to enable hardware acceleration.`
+      : !containerToolkitInstalled
+        ? `${model} driver ${gpu.driverVersion} is active, but NVIDIA Container Toolkit is missing. Install it so Docker containers can use your GPU.`
+        : `${model} is ready with driver ${gpu.driverVersion} and NVIDIA Container Toolkit.`;
+
+    return {
+      detected: true,
+      vendor: 'nvidia',
+      model,
+      pciId,
+      driverInstalled,
+      driverVersion: driverInstalled ? gpu.driverVersion : '',
+      containerToolkitInstalled,
+      recommendedPackage,
+      availablePackages,
+      needsInstall,
+      requiresReboot: false,
+      message,
+      allGpus,
+    };
+  }
+
+  // Intel or AMD VA-API / DRI driver check
+  const defaultPkgs = DEFAULT_VENDOR_GPU_PACKAGES[vendor] || [];
+  const primaryPkg = defaultPkgs[0] || '';
+  const pkgInstalled = primaryPkg ? await isDebPackageInstalled(primaryPkg) : false;
+  const driverInstalled = Boolean(gpu.hasDri && pkgInstalled);
+  const needsInstall = !driverInstalled;
+  const message = !driverInstalled
+    ? `Detected ${model}. Install ${primaryPkg} for optimal VA-API hardware transcoding in Docker apps.`
+    : `${model} is ready with hardware acceleration via /dev/dri.`;
+
+  return {
+    detected: true,
+    vendor,
+    model,
+    pciId,
+    driverInstalled,
+    driverVersion: gpu.hasDri ? 'VA-API / DRI' : '',
+    containerToolkitInstalled: true,
+    recommendedPackage: primaryPkg,
+    availablePackages: defaultPkgs,
+    needsInstall,
+    requiresReboot: false,
+    message,
+    allGpus,
+  };
+}
+
+function runCommandStreaming(cmd, args, { env, onLine }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      shell: false,
+      env: env || process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let buffer = '';
+    const flushChunk = (chunk) => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed) onLine(trimmed.slice(0, 260));
+      }
+    };
+    child.stdout.on('data', flushChunk);
+    child.stderr.on('data', flushChunk);
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (buffer.trim()) onLine(buffer.trim().slice(0, 260));
+      if (code === 0) resolve();
+      else reject(new Error(`${cmd} exited with status ${code}`));
+    });
+  });
+}
+
+async function handleStreamGpuDriverInstall(req, res) {
+  if (gpuDriverInstallInProgress) {
+    return res.status(409).json({ error: 'A GPU driver installation is already running.' });
+  }
+
+  let status;
+  try {
+    status = await detectGpuDriverStatus();
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to inspect GPU hardware: ${err.message}` });
+  }
+
+  if (!status.detected || status.vendor === 'none') {
+    return res.status(400).json({ error: 'No supported NVIDIA, AMD, or Intel GPU detected.' });
+  }
+
+  const requestedPkg =
+    typeof req.body?.packageName === 'string' && req.body.packageName.trim()
+      ? req.body.packageName.trim()
+      : status.recommendedPackage;
+
+  let safePkg = '';
+  try {
+    safePkg = validateGpuDriverPackage(requestedPkg, status.vendor, status.availablePackages);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  gpuDriverInstallInProgress = true;
+  res.setHeader('Content-Type', 'application/x-ndjson');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.flushHeaders?.();
+
+  const send = (ev) => {
+    try {
+      res.write(`${JSON.stringify(ev)}\n`);
+    } catch {
+      // Client disconnected
+    }
+  };
+
+  const aptEnv = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+  let requiresReboot = false;
+
+  try {
+    send({ step: 'prepare', message: `Preparing driver installation for ${status.model}...` });
+    await runCommandStreaming('apt-get', ['update', '-y'], {
+      env: aptEnv,
+      onLine: (line) => send({ step: 'apt', message: line }),
+    });
+
+    if (status.vendor === 'nvidia') {
+      if (!status.driverInstalled || req.body?.forceDriver === true) {
+        send({ step: 'driver', message: `Installing ${safePkg} (this may take a few minutes)...` });
+        await runCommandStreaming('apt-get', ['install', '-y', safePkg], {
+          env: aptEnv,
+          onLine: (line) => send({ step: 'driver', message: line }),
+        });
+        requiresReboot = true;
+      } else {
+        send({
+          step: 'driver',
+          message: `NVIDIA driver ${status.driverVersion} is already active; skipping kernel driver install.`,
+        });
+      }
+
+      if (!status.containerToolkitInstalled) {
+        send({ step: 'toolkit', message: 'Installing NVIDIA Container Toolkit repository & package...' });
+        const keyringUrl = 'https://nvidia.github.io/libnvidia-container/gpgkey';
+        const listUrl = 'https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list';
+        const keyResp = await fetch(keyringUrl, { signal: AbortSignal.timeout(15000) });
+        if (!keyResp.ok) throw new Error(`Failed to fetch NVIDIA keyring (HTTP ${keyResp.status}).`);
+        const keyBuf = Buffer.from(await keyResp.arrayBuffer());
+        await new Promise((resolve, reject) => {
+          const gpg = spawn(
+            'gpg',
+            ['--dearmor', '--yes', '-o', '/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg'],
+            { shell: false, stdio: ['pipe', 'ignore', 'pipe'] },
+          );
+          gpg.on('error', reject);
+          gpg.on('close', (code) =>
+            code === 0 ? resolve() : reject(new Error(`gpg exited with code ${code}`)),
+          );
+          gpg.stdin.end(keyBuf);
+        });
+
+        const listResp = await fetch(listUrl, { signal: AbortSignal.timeout(15000) });
+        if (!listResp.ok) throw new Error(`Failed to fetch NVIDIA apt list (HTTP ${listResp.status}).`);
+        const rawList = await listResp.text();
+        const signedList = rawList.replace(
+          /^deb https:\/\//gm,
+          'deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://',
+        );
+        fs.writeFileSync('/etc/apt/sources.list.d/nvidia-container-toolkit.list', signedList, 'utf8');
+
+        await runCommandStreaming('apt-get', ['update', '-y'], {
+          env: aptEnv,
+          onLine: (line) => send({ step: 'toolkit', message: line }),
+        });
+        await runCommandStreaming('apt-get', ['install', '-y', 'nvidia-container-toolkit'], {
+          env: aptEnv,
+          onLine: (line) => send({ step: 'toolkit', message: line }),
+        });
+        try {
+          await runCommandStreaming('nvidia-ctk', ['runtime', 'configure', '--runtime=docker'], {
+            env: aptEnv,
+            onLine: (line) => send({ step: 'toolkit', message: line }),
+          });
+          await execFileAsync('systemctl', ['restart', 'docker'], { timeout: 15000 });
+        } catch (cfgErr) {
+          send({ step: 'toolkit', message: `Warning configuring Docker runtime: ${cfgErr.message}` });
+        }
+      }
+    } else {
+      const pkgs = status.availablePackages.length > 0 ? status.availablePackages : [safePkg];
+      const safePkgs = pkgs.map((p) => validateGpuDriverPackage(p, status.vendor, status.availablePackages));
+      send({ step: 'driver', message: `Installing ${safePkgs.join(', ')}...` });
+      await runCommandStreaming('apt-get', ['install', '-y', ...safePkgs], {
+        env: aptEnv,
+        onLine: (line) => send({ step: 'driver', message: line }),
+      });
+    }
+
+    send({
+      step: 'done',
+      done: true,
+      requiresReboot,
+      message: requiresReboot
+        ? `${safePkg} and GPU runtime installed! Reboot your server so the new kernel driver loads.`
+        : `GPU acceleration packages installed and configured for ${status.model}.`,
+    });
+  } catch (err) {
+    send({
+      step: 'error',
+      error: true,
+      done: true,
+      message: `GPU driver installation failed: ${err.message}`,
+    });
+  } finally {
+    gpuDriverInstallInProgress = false;
+    res.end();
+  }
+}
+
+app.get('/api/gpu/drivers', requireAuth, async (_req, res) => {
+  try {
+    const status = await detectGpuDriverStatus();
+    return res.json(status);
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to inspect GPU drivers: ${err.message}` });
+  }
+});
+
+app.post('/api/gpu/drivers/install', requireAuth, handleStreamGpuDriverInstall);
+
+app.post('/api/setup/gpu/install', async (req, res) => {
+  if (hasAnyAdminCredential()) {
+    return res.status(403).json({ error: 'Initial setup has already been completed.' });
+  }
+  return handleStreamGpuDriverInstall(req, res);
+});
+
 // --- One-Time First-Run Setup Wizard Endpoints ---
 app.get('/api/setup/info', async (_req, res) => {
   if (hasAnyAdminCredential()) {
     return res.status(403).json({ error: 'Initial setup has already been completed.' });
   }
   try {
-    const [cpuInfo, mem, fsList, gpu] = await Promise.all([
+    const [cpuInfo, mem, fsList, gpu, gpuDrivers] = await Promise.all([
       si.cpu().catch(() => ({ brand: 'Unknown CPU', cores: os.cpus().length || 1 })),
       si.mem().catch(() => ({ total: os.totalmem() })),
       si.fsSize().catch(() => []),
       detectHostGpuCapabilities(),
+      detectGpuDriverStatus().catch(() => null),
     ]);
     const mountedDrives = (fsList || [])
       .filter((d) => d.mount && !isSystemMountProtected(d.mount))
@@ -911,6 +1241,7 @@ app.get('/api/setup/info', async (_req, res) => {
         totalGb: Math.max(1, Math.round((mem.total || os.totalmem()) / 1024 ** 3)),
       },
       gpu,
+      gpuDrivers,
       mountedDrives,
     });
   } catch (err) {
@@ -927,6 +1258,8 @@ app.post('/api/setup/complete', async (req, res) => {
       hostname,
       password,
       accentKey,
+      uiStyle,
+      animationsEnabled,
       appsBaseDir,
       defaultGpuForNewApps,
       cloudflareToken,
@@ -942,6 +1275,11 @@ app.post('/api/setup/complete', async (req, res) => {
       typeof accentKey === 'string' && ['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)
         ? accentKey
         : 'lavender';
+    const safeUiStyle =
+      typeof uiStyle === 'string' && VALID_UI_STYLES.includes(uiStyle)
+        ? uiStyle
+        : 'liquid-glass';
+    const safeAnimations = typeof animationsEnabled === 'boolean' ? animationsEnabled : true;
     const safeAppsDir =
       typeof appsBaseDir === 'string' && appsBaseDir.trim()
         ? validateAppsBaseDir(appsBaseDir)
@@ -971,6 +1309,8 @@ app.post('/api/setup/complete', async (req, res) => {
     // Save appearance & GPU defaults
     updateSettings({
       accentKey: safeAccent,
+      uiStyle: safeUiStyle,
+      animationsEnabled: safeAnimations,
       defaultGpuForNewApps: gpuDefault,
     });
 
@@ -1025,6 +1365,8 @@ app.post('/api/setup/complete', async (req, res) => {
       hostnameApplied,
       appsBaseDir: APPS_BASE_DIR,
       accentKey: safeAccent,
+      uiStyle: safeUiStyle,
+      animationsEnabled: safeAnimations,
       defaultGpuForNewApps: gpuDefault,
       tunnel: tunnelResult,
     });

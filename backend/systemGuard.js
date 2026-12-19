@@ -124,6 +124,139 @@ export function validateGithubBranch(input) {
   return clean;
 }
 
+const GPU_DRIVER_PKG_RE =
+  /^(?:nvidia-driver-\d{3}(?:-[a-z0-9]+)*|mesa-va-drivers|intel-media-va-driver(?:-non-free)?|vainfo)$/;
+
+const DEFAULT_VENDOR_GPU_PACKAGES = {
+  nvidia: ['nvidia-driver-550', 'nvidia-driver-535', 'nvidia-driver-570'],
+  intel: ['intel-media-va-driver', 'vainfo'],
+  amd: ['mesa-va-drivers', 'vainfo'],
+};
+
+export function parseLspciGpuOutput(stdout) {
+  const gpus = [];
+  const lines = String(stdout || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!/(VGA compatible controller|3D controller|Display controller)/i.test(line)) {
+      continue;
+    }
+    const pciMatch = line.match(/^([0-9a-fA-F:.]+)\s+/);
+    const pciId = pciMatch ? pciMatch[1] : '';
+    const lower = line.toLowerCase();
+    let vendor = 'none';
+    if (lower.includes('nvidia')) vendor = 'nvidia';
+    else if (lower.includes('amd') || lower.includes('ati ') || lower.includes('radeon')) vendor = 'amd';
+    else if (lower.includes('intel')) vendor = 'intel';
+
+    // Prefer the friendliest bracketed marketing name (e.g., [GeForce GTX 1050 Ti])
+    const afterColon = line.replace(/^[0-9a-fA-F:.]+\s+[^:]+:\s*/, '').replace(/\s*\(rev\s+[0-9a-fA-F]+\)\s*$/i, '').trim();
+    const brackets = [...afterColon.matchAll(/\[([^\]]+)\]/g)]
+      .map((m) => m[1].trim())
+      .filter((txt) => !/^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/.test(txt));
+    let model = '';
+    if (brackets.length > 0) {
+      const picked = brackets[brackets.length - 1];
+      if (vendor === 'nvidia' && !/nvidia/i.test(picked)) {
+        model = `NVIDIA ${picked}`;
+      } else if (vendor === 'amd' && !/amd|radeon/i.test(picked)) {
+        model = `AMD ${picked}`;
+      } else if (vendor === 'intel' && !/intel/i.test(picked)) {
+        model = `Intel ${picked}`;
+      } else {
+        model = picked;
+      }
+    } else {
+      model = afterColon || 'Graphics Controller';
+    }
+
+    if (vendor !== 'none') {
+      gpus.push({ pciId, vendor, model });
+    }
+  }
+  return gpus;
+}
+
+export function isLegacyPascalOrOlderNvidia(model) {
+  const m = String(model || '');
+  return /\b(GTX\s*(?:9|10)\d{2}|GT\s*(?:7|10)\d{2}|P\d{3,4}|M\d{4}|K\d{4}|Quadro\s*(?:K|M|P)\d|TITAN\s*(?:X|Xp|Z))\b/i.test(m);
+}
+
+export function parseUbuntuDriversOutput(stdout, gpuModel = '') {
+  const candidates = [];
+  const seen = new Set();
+  let recommended = '';
+
+  const lines = String(stdout || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // `ubuntu-drivers devices` format: "driver   : nvidia-driver-550 - distro non-free recommended"
+    const devMatch = line.match(/^driver\s*:\s*([a-z0-9.+-]+)/i);
+    if (devMatch) {
+      const pkg = devMatch[1].trim().toLowerCase();
+      if (GPU_DRIVER_PKG_RE.test(pkg) && !seen.has(pkg)) {
+        seen.add(pkg);
+        candidates.push(pkg);
+        if (/\brecommended\b/i.test(line) && !recommended) {
+          recommended = pkg;
+        }
+      }
+      continue;
+    }
+
+    // `ubuntu-drivers list` format: "nvidia-driver-535, (kernel modules provided by ...)"
+    const listMatch = line.match(/^([a-z0-9.+-]+)(?:\s*,|\s*$)/i);
+    if (listMatch) {
+      const pkg = listMatch[1].trim().toLowerCase();
+      if (GPU_DRIVER_PKG_RE.test(pkg) && !seen.has(pkg)) {
+        seen.add(pkg);
+        candidates.push(pkg);
+      }
+    }
+  }
+
+  // Pascal and older cards (e.g., GTX 1050 Ti) require proprietary non-open kernel modules
+  const legacyNvidia = isLegacyPascalOrOlderNvidia(gpuModel);
+  const filtered = legacyNvidia
+    ? candidates.filter((pkg) => !pkg.endsWith('-open'))
+    : candidates;
+  const pool = filtered.length > 0 ? filtered : candidates;
+
+  if (!recommended || !pool.includes(recommended)) {
+    const nonServer = pool.filter((pkg) => !pkg.includes('-server'));
+    const pickFrom = nonServer.length > 0 ? nonServer : pool;
+    recommended = pickFrom.sort((a, b) => {
+      const va = Number((a.match(/(\d{3})/) || [])[1] || 0);
+      const vb = Number((b.match(/(\d{3})/) || [])[1] || 0);
+      return vb - va;
+    })[0] || '';
+  }
+
+  return {
+    availablePackages: pool,
+    recommendedPackage: recommended,
+  };
+}
+
+export function validateGpuDriverPackage(pkg, vendor, allowedPackages = []) {
+  const clean = typeof pkg === 'string' ? pkg.trim().toLowerCase() : '';
+  if (!clean || !GPU_DRIVER_PKG_RE.test(clean)) {
+    throw new Error('Invalid or unsupported GPU driver package name.');
+  }
+  const allowSet = new Set([
+    ...(Array.isArray(allowedPackages) ? allowedPackages : []).map((p) => String(p).toLowerCase()),
+    ...(DEFAULT_VENDOR_GPU_PACKAGES[vendor] || []),
+  ]);
+  if (!allowSet.has(clean)) {
+    throw new Error(`Package "${clean}" is not in the detected driver allowlist for this GPU.`);
+  }
+  return clean;
+}
+
+export { DEFAULT_VENDOR_GPU_PACKAGES };
+
 export function validateUfwPortSpec(spec) {
   const clean = typeof spec === 'string' ? spec.trim().toLowerCase() : '';
   const match = clean.match(UFW_SPEC_RE);

@@ -30,6 +30,7 @@ import {
   disconnectCloudflareTunnel,
   downloadAppBackup,
   fetchBackups,
+  fetchGpuDriverStatus,
   fetchNetworkAndFirewall,
   fetchSystemSettings,
   fetchTunnelStatus,
@@ -49,6 +50,7 @@ import { UI_STYLE_GROUPS } from '../theme/uiStyles';
 import {
   BackupEntry,
   CloudflareTunnelStatus,
+  GpuDriverStatus,
   InstalledApp,
   MaterialAccentKey,
   NetworkFirewallData,
@@ -58,6 +60,7 @@ import {
   UiStyleKey,
 } from '../types/serverOs';
 import { formatBytes } from '../utils/telemetryFormat';
+import { GpuDriverCard } from './GpuDriverCard';
 
 export type SettingsTabKey =
   | 'general'
@@ -149,6 +152,8 @@ export function SystemSettingsModal({
   // Hardware & GPU
   const [defaultGpuForNewApps, setDefaultGpuForNewApps] = useState(true);
   const [pruneResult, setPruneResult] = useState<string | null>(null);
+  const [gpuDriverStatus, setGpuDriverStatus] = useState<GpuDriverStatus | null>(null);
+  const [gpuDriverLoading, setGpuDriverLoading] = useState(false);
 
   // Backups
   const [backupDir, setBackupDir] = useState('/opt/server-os/backups');
@@ -222,6 +227,17 @@ export function SystemSettingsModal({
             text: err instanceof Error ? err.message : 'Failed to load Cloudflare Tunnel status.',
           });
         });
+    } else if (activeTab === 'gpu') {
+      setGpuDriverLoading(true);
+      fetchGpuDriverStatus()
+        .then(setGpuDriverStatus)
+        .catch((err) => {
+          setBanner({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Failed to inspect GPU drivers.',
+          });
+        })
+        .finally(() => setGpuDriverLoading(false));
     } else if (activeTab === 'backups') {
       fetchBackups()
         .then((res) => {
@@ -1396,6 +1412,39 @@ export function SystemSettingsModal({
                       </p>
                     </div>
                   </div>
+                </div>
+
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
+                  <div className="mb-3">
+                    <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
+                      GPU Driver Setup
+                    </h3>
+                    <p className="mt-1 text-xs text-[#9E9FA8]">
+                      Automatically detects your graphics card on Ubuntu and lets you install compatible drivers and the Docker GPU runtime in one click.
+                    </p>
+                  </div>
+                  <GpuDriverCard
+                    status={gpuDriverStatus}
+                    loading={gpuDriverLoading}
+                    setupMode={false}
+                    onStatusUpdated={setGpuDriverStatus}
+                    onRefresh={async () => {
+                      setGpuDriverLoading(true);
+                      try {
+                        const fresh = await fetchGpuDriverStatus();
+                        setGpuDriverStatus(fresh);
+                      } catch (err) {
+                        setBanner({
+                          type: 'err',
+                          text:
+                            err instanceof Error ? err.message : 'Failed to inspect GPU drivers.',
+                        });
+                      } finally {
+                        setGpuDriverLoading(false);
+                      }
+                    }}
+                    onRebootRequested={() => onRequestPowerAction('reboot')}
+                  />
                 </div>
 
                 <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
