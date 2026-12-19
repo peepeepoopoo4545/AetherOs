@@ -75,9 +75,11 @@ interface SystemSettingsModalProps {
   apps: InstalledApp[];
   accentKey: MaterialAccentKey;
   uiStyle: UiStyleKey;
+  animationsEnabled: boolean;
   versionInfo: SystemVersionInfo | null;
   onChangeAccent: (key: MaterialAccentKey) => void;
   onChangeUiStyle: (key: UiStyleKey) => void;
+  onChangeAnimationsEnabled: (enabled: boolean) => void;
   onClose: () => void;
   onSettingsUpdated: (settings: SystemSettingsData) => void;
   onCheckUpdates: (repoOverride?: string) => Promise<void>;
@@ -105,9 +107,11 @@ export function SystemSettingsModal({
   apps,
   accentKey,
   uiStyle,
+  animationsEnabled,
   versionInfo,
   onChangeAccent,
   onChangeUiStyle,
+  onChangeAnimationsEnabled,
   onClose,
   onSettingsUpdated,
   onCheckUpdates,
@@ -252,6 +256,7 @@ export function SystemSettingsModal({
         port: Number(portInput),
         accentKey,
         uiStyle,
+        animationsEnabled,
       });
       setRequiresRestartHint(res.requiresRestart);
       if (settings) {
@@ -264,6 +269,7 @@ export function SystemSettingsModal({
             port: Number(portInput) || settings.general.port,
             accentKey,
             uiStyle,
+            animationsEnabled,
           },
         };
         setSettings(next);
@@ -945,6 +951,39 @@ export function SystemSettingsModal({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
+                        UI &amp; Click Animations
+                      </h3>
+                      <p className="mt-1 text-xs text-[#9E9FA8]">
+                        Smooth panel transitions, card reveals, tactile press feedback, and liquid ripples on every button click. Automatically respects system reduced-motion settings.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={animationsEnabled}
+                      aria-label="Toggle UI and click animations"
+                      onClick={() => onChangeAnimationsEnabled(!animationsEnabled)}
+                      className={`relative h-8 w-14 shrink-0 cursor-pointer rounded-full border transition ${
+                        animationsEnabled
+                          ? 'border-[var(--md-primary)] bg-[var(--md-primary)]'
+                          : 'border-[#5C5E67] bg-white/[0.11]'
+                      }`}
+                    >
+                      <span
+                        className={`block h-6 w-6 rounded-full transition-transform ${
+                          animationsEnabled
+                            ? 'translate-x-7 bg-[var(--md-on-primary)]'
+                            : 'translate-x-1 bg-[#9E9FA8]'
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
 

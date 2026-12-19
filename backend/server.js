@@ -113,6 +113,7 @@ try {
 const DEFAULT_SETTINGS = {
   accentKey: 'lavender',
   uiStyle: 'liquid-glass',
+  animationsEnabled: true,
   autoLockMinutes: 0,
   defaultGpuForNewApps: true,
   backupDir: DEFAULT_BACKUP_DIR,
@@ -2834,6 +2835,7 @@ app.get('/api/settings', requireAuth, async (_req, res) => {
         port: PORT,
         accentKey: settings.accentKey,
         uiStyle: VALID_UI_STYLES.includes(settings.uiStyle) ? settings.uiStyle : 'liquid-glass',
+        animationsEnabled: settings.animationsEnabled !== false,
         timezones,
       },
       security: {
@@ -2858,7 +2860,7 @@ app.get('/api/settings', requireAuth, async (_req, res) => {
 
 app.post('/api/settings/general', requireAuth, async (req, res) => {
   try {
-    const { hostname, timezone, port, accentKey, uiStyle } = req.body || {};
+    const { hostname, timezone, port, accentKey, uiStyle, animationsEnabled } = req.body || {};
     let requiresRestart = false;
 
     if (typeof hostname === 'string' && hostname.trim() && hostname.trim() !== os.hostname()) {
@@ -2891,6 +2893,9 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
     if (typeof uiStyle === 'string' && VALID_UI_STYLES.includes(uiStyle)) {
       styleUpdates.uiStyle = uiStyle;
     }
+    if (typeof animationsEnabled === 'boolean') {
+      styleUpdates.animationsEnabled = animationsEnabled;
+    }
     if (Object.keys(styleUpdates).length > 0) {
       updateSettings(styleUpdates);
     }
@@ -2907,7 +2912,7 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
 });
 
 app.post('/api/settings/appearance', requireAuth, (req, res) => {
-  const { accentKey, uiStyle } = req.body || {};
+  const { accentKey, uiStyle, animationsEnabled } = req.body || {};
   const updates = {};
   if (accentKey !== undefined) {
     if (!['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)) {
@@ -2921,11 +2926,22 @@ app.post('/api/settings/appearance', requireAuth, (req, res) => {
     }
     updates.uiStyle = uiStyle;
   }
+  if (animationsEnabled !== undefined) {
+    if (typeof animationsEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'Invalid animationsEnabled value.' });
+    }
+    updates.animationsEnabled = animationsEnabled;
+  }
   if (Object.keys(updates).length === 0) {
     return res.status(400).json({ error: 'No appearance settings provided.' });
   }
   const next = updateSettings(updates);
-  return res.json({ ok: true, accentKey: next.accentKey, uiStyle: next.uiStyle });
+  return res.json({
+    ok: true,
+    accentKey: next.accentKey,
+    uiStyle: next.uiStyle,
+    animationsEnabled: next.animationsEnabled !== false,
+  });
 });
 
 app.post('/api/settings/password', requireAuth, (req, res) => {

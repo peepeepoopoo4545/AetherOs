@@ -268,6 +268,7 @@ export interface SystemSettingsData {
     port: number;
     accentKey: MaterialAccentKey;
     uiStyle?: UiStyleKey;
+    animationsEnabled?: boolean;
     timezones: string[];
   };
   security: {

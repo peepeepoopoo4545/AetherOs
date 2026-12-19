@@ -112,6 +112,15 @@ let mockSettings: SystemSettingsData = {
     port: 8080,
     accentKey: typeof window !== 'undefined' ? readInitialMockAccent() : 'lavender',
     uiStyle: typeof window !== 'undefined' ? readInitialMockUiStyle() : 'liquid-glass',
+    animationsEnabled: (() => {
+      try {
+        return typeof window !== 'undefined'
+          ? window.localStorage.getItem('aetheros-animations') !== 'false'
+          : true;
+      } catch {
+        return true;
+      }
+    })(),
     timezones: [
       'UTC',
       'America/New_York',
@@ -1851,6 +1860,7 @@ export async function saveGeneralSettings(params: {
   port: number;
   accentKey: MaterialAccentKey;
   uiStyle?: UiStyleKey;
+  animationsEnabled?: boolean;
 }): Promise<{ hostname: string; port: number; requiresRestart: boolean }> {
   const safeHostname = validateHostname(params.hostname);
   const safeTimezone = validateTimezone(params.timezone);
@@ -1871,6 +1881,10 @@ export async function saveGeneralSettings(params: {
         port: portNum,
         accentKey: params.accentKey,
         uiStyle: params.uiStyle || mockSettings.general.uiStyle || 'liquid-glass',
+        animationsEnabled:
+          typeof params.animationsEnabled === 'boolean'
+            ? params.animationsEnabled
+            : mockSettings.general.animationsEnabled !== false,
       },
     };
     mockStats = { ...mockStats, hostname: safeHostname };
@@ -1887,6 +1901,7 @@ export async function saveGeneralSettings(params: {
         port: portNum,
         accentKey: params.accentKey,
         uiStyle: params.uiStyle,
+        animationsEnabled: params.animationsEnabled,
       }),
     },
   );
@@ -1917,6 +1932,20 @@ export async function saveAppearanceUiStyle(uiStyle: UiStyleKey): Promise<void> 
   await apiFetch('/api/settings/appearance', {
     method: 'POST',
     body: JSON.stringify({ uiStyle }),
+  });
+}
+
+export async function saveAppearanceAnimations(animationsEnabled: boolean): Promise<void> {
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      general: { ...mockSettings.general, animationsEnabled },
+    };
+    return;
+  }
+  await apiFetch('/api/settings/appearance', {
+    method: 'POST',
+    body: JSON.stringify({ animationsEnabled }),
   });
 }
 

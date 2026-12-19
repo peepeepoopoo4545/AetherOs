@@ -345,7 +345,7 @@ export function SetupWizard({
 
             {/* STEP 1 — WELCOME & THEME */}
             {step === 1 && (
-              <div className="space-y-6">
+              <div key={1} className="ui-step-in space-y-6">
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-secondary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-secondary-container)]">
                     <Sparkles className="h-3 w-3" />
@@ -433,7 +433,7 @@ export function SetupWizard({
 
             {/* STEP 2 — ADMIN ACCOUNT */}
             {step === 2 && (
-              <div className="space-y-6">
+              <div key={2} className="ui-step-in space-y-6">
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-secondary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-secondary-container)]">
                     <Lock className="h-3 w-3" />
@@ -563,7 +563,7 @@ export function SetupWizard({
 
             {/* STEP 3 — STORAGE & GPU */}
             {step === 3 && (
-              <div className="space-y-6">
+              <div key={3} className="ui-step-in space-y-6">
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-secondary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-secondary-container)]">
                     <Cpu className="h-3 w-3" />
@@ -724,7 +724,7 @@ export function SetupWizard({
 
             {/* STEP 4 — REMOTE ACCESS & LAUNCH */}
             {step === 4 && (
-              <div className="space-y-6">
+              <div key={4} className="ui-step-in space-y-6">
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-secondary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-secondary-container)]">
                     <Rocket className="h-3 w-3" />

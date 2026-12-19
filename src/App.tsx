@@ -4,6 +4,7 @@ import { AppStoreModal } from './components/AppStoreModal';
 import { AuthModal } from './components/AuthModal';
 import { BentoDashboard } from './components/BentoDashboard';
 import { BottomDock } from './components/BottomDock';
+import { ButtonClickEffects } from './components/ButtonClickEffects';
 import { CommandCenterDashboard } from './components/CommandCenterDashboard';
 import { ContainerDrawer } from './components/ContainerDrawer';
 import { FileExplorerModal } from './components/FileExplorerModal';
@@ -35,6 +36,7 @@ import {
   performAppAction,
   saveAppOverride,
   saveAppearanceAccent,
+  saveAppearanceAnimations,
   saveAppearanceUiStyle,
   saveAppResourceLimits,
   setAuthToken,
@@ -65,6 +67,15 @@ import {
 const WALLPAPER_URL = '/src/assets/images/liquid_glass_wallpaper_1797634119845.jpg';
 const ACCENT_STORAGE_KEY = 'aetheros-material-accent';
 const UI_STYLE_STORAGE_KEY = 'aetheros-ui-style';
+const ANIMATIONS_STORAGE_KEY = 'aetheros-animations';
+
+function getInitialAnimationsEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(ANIMATIONS_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 function getInitialAccent(): MaterialAccentKey {
   try {
@@ -89,6 +100,7 @@ function getInitialUiStyle(): UiStyleKey {
 export default function App() {
   const [accentKey, setAccentKey] = useState<MaterialAccentKey>(getInitialAccent);
   const [uiStyle, setUiStyle] = useState<UiStyleKey>(getInitialUiStyle);
+  const [animationsEnabled, setAnimationsEnabled] = useState<boolean>(getInitialAnimationsEnabled);
   const [stats, setStats] = useState<SystemStats>(INITIAL_MOCK_STATS);
   const [apps, setApps] = useState<InstalledApp[]>(IS_MOCK_MODE ? INITIAL_MOCK_APPS : []);
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
@@ -145,6 +157,15 @@ export default function App() {
     }
   }, [uiStyle]);
 
+  useEffect(() => {
+    document.documentElement.dataset.animations = animationsEnabled ? 'on' : 'off';
+    try {
+      window.localStorage.setItem(ANIMATIONS_STORAGE_KEY, String(animationsEnabled));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [animationsEnabled]);
+
   const handleChangeAccent = useCallback((nextKey: MaterialAccentKey) => {
     setAccentKey(nextKey);
     saveAppearanceAccent(nextKey).catch(() => {});
@@ -153,6 +174,11 @@ export default function App() {
   const handleChangeUiStyle = useCallback((nextStyle: UiStyleKey) => {
     setUiStyle(nextStyle);
     saveAppearanceUiStyle(nextStyle).catch(() => {});
+  }, []);
+
+  const handleChangeAnimationsEnabled = useCallback((enabled: boolean) => {
+    setAnimationsEnabled(enabled);
+    saveAppearanceAnimations(enabled).catch(() => {});
   }, []);
 
   const checkUpdates = useCallback(async (repoOverride?: string) => {
@@ -170,6 +196,9 @@ export default function App() {
     }
     if (s.general?.uiStyle && s.general.uiStyle in UI_STYLES) {
       setUiStyle(s.general.uiStyle);
+    }
+    if (typeof s.general?.animationsEnabled === 'boolean') {
+      setAnimationsEnabled(s.general.animationsEnabled);
     }
     setDefaultGpuForNewApps(Boolean(s.gpuDefaults?.defaultGpuForNewApps));
     setAutoLockMinutes(Number(s.security?.autoLockMinutes) || 0);
@@ -416,6 +445,7 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[var(--ui-bg-base)] text-[var(--md-on-surface)] transition-colors duration-200">
+      <ButtonClickEffects enabled={animationsEnabled} />
       {/* Adaptive Backdrop & Ambient Refraction Blooms */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {!wallpaperFailed && (
@@ -661,9 +691,11 @@ export default function App() {
         apps={apps}
         accentKey={accentKey}
         uiStyle={uiStyle}
+        animationsEnabled={animationsEnabled}
         versionInfo={versionInfo}
         onChangeAccent={handleChangeAccent}
         onChangeUiStyle={handleChangeUiStyle}
+        onChangeAnimationsEnabled={handleChangeAnimationsEnabled}
         onClose={() => setSettingsOpen(false)}
         onSettingsUpdated={applySettingsSnapshot}
         onCheckUpdates={checkUpdates}
