@@ -35,9 +35,9 @@ export function UninstallConfirmModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="uninstall-modal-title"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-4"
     >
-      <div className="w-full max-w-md rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-6 shadow-2xl">
+      <div className="w-full max-w-md rounded-3xl liquid-glass-sheet p-6 ">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <AppIcon slug={app.slug} category={app.category} size="md" />
@@ -58,7 +58,7 @@ export function UninstallConfirmModal({
             disabled={isSubmitting}
             onClick={onClose}
             aria-label="Close uninstall dialog"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)] disabled:opacity-50"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)] disabled:opacity-50"
           >
             <X size={16} />
           </button>
@@ -71,7 +71,7 @@ export function UninstallConfirmModal({
         </p>
 
         {/* Optional App Data Deletion Checkbox (unchecked by default) */}
-        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3.5 transition-colors hover:border-[#FFB4AB]/40">
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-white/[0.14] bg-black/30 p-3.5 transition-colors hover:border-[#FFB4AB]/40">
           <input
             type="checkbox"
             checked={deleteData}
@@ -104,7 +104,7 @@ export function UninstallConfirmModal({
             type="button"
             disabled={isSubmitting}
             onClick={onClose}
-            className="h-9 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-50"
+            className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-50"
           >
             Cancel
           </button>

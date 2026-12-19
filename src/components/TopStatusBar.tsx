@@ -79,15 +79,15 @@ export function TopStatusBar({
   const updateAvailable = Boolean(versionInfo?.updateAvailable);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--md-outline-variant)] bg-[#121318]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6 lg:flex-nowrap lg:gap-4">
+    <header className="ui-header-shell sticky top-0 z-30">
+      <div className="liquid-glass-bar mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-4 py-2 sm:px-5 lg:flex-nowrap lg:gap-4">
         {/* Zone 1: Brand & Host IP */}
         <div className="flex min-w-0 items-center gap-3">
-          <span className="font-display text-lg font-semibold tracking-tight text-[var(--md-on-surface)] whitespace-nowrap shrink-0">
+          <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-lg">
             AetherOS
           </span>
           <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--md-on-surface-variant)] whitespace-nowrap">
-            <span className="font-medium text-[var(--md-on-surface)]">{stats.hostname}</span>
+            <span className="font-medium text-white/90">{stats.hostname}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">{stats.ipAddress}</span>
             <span aria-hidden="true" className="hidden 2xl:inline">
@@ -103,19 +103,19 @@ export function TopStatusBar({
         <div className="hidden md:flex items-center gap-4 text-xs text-[var(--md-on-surface-variant)] whitespace-nowrap">
           <div className="flex items-center gap-2">
             <span>{formattedDate}</span>
-            <span className="font-mono tabular-nums font-medium text-[var(--md-on-surface)]">
+            <span className="font-mono tabular-nums font-medium text-white/95">
               {formattedTime}
             </span>
           </div>
 
-          <span className="h-3.5 w-px bg-[var(--md-outline-variant)]" aria-hidden="true" />
+          <span className="h-3.5 w-px bg-white/18" aria-hidden="true" />
 
           <div className="flex items-center gap-3.5 font-mono tabular-nums">
-            <span className="inline-flex items-center gap-1.5 text-[var(--md-on-surface)]">
+            <span className="inline-flex items-center gap-1.5 text-white/95">
               <ArrowDown size={13} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
               <span>{formatNetworkSpeed(stats.network.rxMbps)}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 text-[var(--md-on-surface)]">
+            <span className="inline-flex items-center gap-1.5 text-white/95">
               <ArrowUp size={13} style={{ color: 'var(--md-tertiary)' }} aria-hidden="true" />
               <span>{formatNetworkSpeed(stats.network.txMbps)}</span>
             </span>
@@ -123,8 +123,8 @@ export function TopStatusBar({
 
           {isMockMode && (
             <>
-              <span className="h-3.5 w-px bg-[var(--md-outline-variant)]" aria-hidden="true" />
-              <span>Preview Mode</span>
+              <span className="h-3.5 w-px bg-white/18" aria-hidden="true" />
+              <span className="text-white/75">Preview Mode</span>
             </>
           )}
         </div>
@@ -138,7 +138,7 @@ export function TopStatusBar({
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-label="System menu"
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] whitespace-nowrap shrink-0"
+              className="liquid-glass-btn inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Settings size={14} aria-hidden="true" />
               <span className="hidden sm:inline">System</span>
@@ -153,7 +153,7 @@ export function TopStatusBar({
               <div
                 role="menu"
                 aria-label="System actions"
-                className="absolute right-0 mt-2 w-48 overflow-hidden rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-1.5 shadow-2xl"
+                className="liquid-glass-popover absolute right-0 mt-2.5 w-48 overflow-hidden rounded-2xl p-1.5"
               >
                 <button
                   type="button"
@@ -162,9 +162,9 @@ export function TopStatusBar({
                     setMenuOpen(false);
                     onOpenSettings();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#282A30]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/12 cursor-pointer"
                 >
-                  <Settings size={14} aria-hidden="true" className="text-[var(--md-on-surface-variant)]" />
+                  <Settings size={14} aria-hidden="true" className="text-white/70" />
                   <span>Settings</span>
                 </button>
 
@@ -176,14 +176,14 @@ export function TopStatusBar({
                       setMenuOpen(false);
                       onOpenAuth();
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#282A30]"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/12 cursor-pointer"
                   >
-                    <Lock size={14} aria-hidden="true" className="text-[var(--md-on-surface-variant)]" />
+                    <Lock size={14} aria-hidden="true" className="text-white/70" />
                     <span>Session</span>
                   </button>
                 )}
 
-                <div className="my-1 h-px bg-[var(--md-outline-variant)]" role="separator" />
+                <div className="my-1 h-px bg-white/14" role="separator" />
 
                 <button
                   type="button"
@@ -192,9 +192,9 @@ export function TopStatusBar({
                     setMenuOpen(false);
                     onRequestPowerAction('reboot');
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#282A30]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/12 cursor-pointer"
                 >
-                  <RotateCw size={14} aria-hidden="true" className="text-[var(--md-on-surface-variant)]" />
+                  <RotateCw size={14} aria-hidden="true" className="text-white/70" />
                   <span>Reboot</span>
                 </button>
 
@@ -205,7 +205,7 @@ export function TopStatusBar({
                     setMenuOpen(false);
                     onRequestPowerAction('shutdown');
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#FFDAD6] transition-colors hover:bg-[#3A2326]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#FFDAD6] transition-colors hover:bg-[#ff6b6b]/20 cursor-pointer"
                 >
                   <Power size={14} aria-hidden="true" />
                   <span>Shutdown</span>
@@ -217,18 +217,10 @@ export function TopStatusBar({
           <button
             type="button"
             onClick={onOpenUpdates}
-            style={
+            className={`inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               updateAvailable
-                ? {
-                    backgroundColor: 'var(--md-primary-container)',
-                    color: 'var(--md-on-primary-container)',
-                  }
-                : undefined
-            }
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-              updateAvailable
-                ? 'hover:opacity-90'
-                : 'border border-[var(--md-outline-variant)] bg-[#1E1F25] text-[#C2F1CB] hover:bg-[#282A30]'
+                ? 'liquid-glass-accent-btn'
+                : 'liquid-glass-btn text-[#C7F7D2]'
             }`}
           >
             {updateAvailable ? (
@@ -238,7 +230,7 @@ export function TopStatusBar({
               </>
             ) : (
               <>
-                <CheckCircle2 size={14} aria-hidden="true" className="text-[#A6D5B0]" />
+                <CheckCircle2 size={14} aria-hidden="true" className="text-[#9DE6B0]" />
                 <span>Up to Date</span>
               </>
             )}

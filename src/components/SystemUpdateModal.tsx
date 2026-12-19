@@ -98,12 +98,12 @@ export function SystemUpdateModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#05080f]/56 p-4 backdrop-blur-lg"
       role="dialog"
       aria-modal="true"
       aria-label="Updating AetherOS"
     >
-      <div className="w-full max-w-lg rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-6 shadow-2xl">
+      <div className="w-full max-w-lg rounded-3xl liquid-glass-sheet p-6 ">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]">
             {failedMessage ? (
@@ -139,8 +139,8 @@ export function SystemUpdateModal({
                   isDone
                     ? 'border-[#A6D5B0]/25 bg-[#1B3324]/70 text-[#C2F1CB]'
                     : isActive
-                      ? 'border-[var(--md-primary)]/40 bg-[#282A30] text-[#E4E2E6]'
-                      : 'border-[var(--md-outline-variant)] bg-[#1A1B20] text-[#7E808A]'
+                      ? 'border-[var(--md-primary)]/40 bg-white/[0.11] text-[#E4E2E6]'
+                      : 'border-white/[0.14] bg-white/[0.055] text-[#7E808A]'
                 }`}
               >
                 {isDone ? (
@@ -157,7 +157,7 @@ export function SystemUpdateModal({
         </div>
 
         {events.length > 0 && (
-          <div className="mt-4 max-h-28 overflow-y-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3 font-mono text-[11px] text-[#9E9FA8]">
+          <div className="mt-4 max-h-28 overflow-y-auto rounded-2xl border border-white/[0.14] bg-black/30 p-3 font-mono text-[11px] text-[#9E9FA8]">
             {events.map((ev, i) => (
               <div key={i} className={ev.error ? 'text-[#FFB4AB]' : ''}>
                 [{ev.step}] {ev.message}
@@ -186,7 +186,7 @@ export function SystemUpdateModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full bg-[#282A30] px-5 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-[#33353C]"
+              className="rounded-full bg-white/[0.11] px-5 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
             >
               Close
             </button>

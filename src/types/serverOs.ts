@@ -4,6 +4,8 @@ export type GpuVendor = 'nvidia' | 'intel' | 'amd' | 'none';
 
 export type MaterialAccentKey = 'lavender' | 'sage' | 'ocean' | 'terracotta';
 
+export type UiStyleKey = 'liquid-glass' | 'material-you' | 'obsidian' | 'nordic';
+
 export interface GpuMetrics {
   available: boolean;
   vendor: GpuVendor;
@@ -255,6 +257,7 @@ export interface SystemSettingsData {
     timezone: string;
     port: number;
     accentKey: MaterialAccentKey;
+    uiStyle?: UiStyleKey;
     timezones: string[];
   };
   security: {

@@ -26,18 +26,22 @@ import {
   installAppFromStore,
   IS_MOCK_MODE,
   loginAdmin,
+  logoutAdmin,
   performAppAction,
   saveAppOverride,
   saveAppearanceAccent,
+  saveAppearanceUiStyle,
   saveAppResourceLimits,
   setAuthToken,
   setupAdminPassword,
   toggleAppGpu,
+  touchSession,
   triggerSystemAction,
   updateAppContainer,
   updateAppPorts,
 } from './services/serverOsClient';
 import { applyMaterialAccent, MATERIAL_ACCENTS } from './theme/materialYou';
+import { applyUiStyle, UI_STYLES } from './theme/uiStyles';
 import {
   AppCatalogTemplate,
   AppOverride,
@@ -50,10 +54,12 @@ import {
   SystemSettingsData,
   SystemStats,
   SystemVersionInfo,
+  UiStyleKey,
 } from './types/serverOs';
 
-const WALLPAPER_URL = '/src/assets/images/server_os_wallpaper_1797548770932.jpg';
+const WALLPAPER_URL = '/src/assets/images/liquid_glass_wallpaper_1797634119845.jpg';
 const ACCENT_STORAGE_KEY = 'aetheros-material-accent';
+const UI_STYLE_STORAGE_KEY = 'aetheros-ui-style';
 
 function getInitialAccent(): MaterialAccentKey {
   try {
@@ -65,8 +71,19 @@ function getInitialAccent(): MaterialAccentKey {
   return 'lavender';
 }
 
+function getInitialUiStyle(): UiStyleKey {
+  try {
+    const saved = window.localStorage.getItem(UI_STYLE_STORAGE_KEY) as UiStyleKey | null;
+    if (saved && saved in UI_STYLES) return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'liquid-glass';
+}
+
 export default function App() {
   const [accentKey, setAccentKey] = useState<MaterialAccentKey>(getInitialAccent);
+  const [uiStyle, setUiStyle] = useState<UiStyleKey>(getInitialUiStyle);
   const [stats, setStats] = useState<SystemStats>(INITIAL_MOCK_STATS);
   const [apps, setApps] = useState<InstalledApp[]>(IS_MOCK_MODE ? INITIAL_MOCK_APPS : []);
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
@@ -113,9 +130,23 @@ export default function App() {
     }
   }, [accentKey]);
 
+  useEffect(() => {
+    applyUiStyle(uiStyle);
+    try {
+      window.localStorage.setItem(UI_STYLE_STORAGE_KEY, uiStyle);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [uiStyle]);
+
   const handleChangeAccent = useCallback((nextKey: MaterialAccentKey) => {
     setAccentKey(nextKey);
     saveAppearanceAccent(nextKey).catch(() => {});
+  }, []);
+
+  const handleChangeUiStyle = useCallback((nextStyle: UiStyleKey) => {
+    setUiStyle(nextStyle);
+    saveAppearanceUiStyle(nextStyle).catch(() => {});
   }, []);
 
   const checkUpdates = useCallback(async (repoOverride?: string) => {
@@ -130,6 +161,9 @@ export default function App() {
   const applySettingsSnapshot = useCallback((s: SystemSettingsData) => {
     if (s.general?.accentKey && s.general.accentKey in MATERIAL_ACCENTS) {
       setAccentKey(s.general.accentKey);
+    }
+    if (s.general?.uiStyle && s.general.uiStyle in UI_STYLES) {
+      setUiStyle(s.general.uiStyle);
     }
     setDefaultGpuForNewApps(Boolean(s.gpuDefaults?.defaultGpuForNewApps));
     setAutoLockMinutes(Number(s.security?.autoLockMinutes) || 0);
@@ -197,7 +231,14 @@ export default function App() {
       try {
         const nextStats = await fetchSystemStats();
         setStats(nextStats);
-      } catch {
+      } catch (err) {
+        const status = (err as Error & { status?: number })?.status;
+        if (status === 401 && !IS_MOCK_MODE) {
+          setSettingsOpen(false);
+          setAuthToken(null);
+          setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+          setAuthModalOpen(true);
+        }
         // Keep last valid telemetry frame on transient polling failure
       }
     }, 3000);
@@ -219,6 +260,7 @@ export default function App() {
     if (!IS_MOCK_MODE) {
       setAuthToken(null);
       setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+      void logoutAdmin();
     }
     setAuthModalOpen(true);
   }, []);
@@ -228,9 +270,21 @@ export default function App() {
     if (!authStatus.authenticated && !IS_MOCK_MODE) return;
 
     let timerId: number;
+    let lastTouchAt = Date.now();
+    const touchIntervalMs = Math.min(30_000, Math.max(10_000, (autoLockMinutes * 60 * 1000) / 3));
+
     const resetTimer = () => {
       window.clearTimeout(timerId);
       timerId = window.setTimeout(handleLockSession, autoLockMinutes * 60 * 1000);
+      if (!IS_MOCK_MODE && Date.now() - lastTouchAt >= touchIntervalMs) {
+        lastTouchAt = Date.now();
+        touchSession().catch((err) => {
+          const status = (err as Error & { status?: number })?.status;
+          if (status === 401) {
+            handleLockSession();
+          }
+        });
+      }
     };
 
     const events: (keyof WindowEventMap)[] = ['mousemove', 'keydown', 'mousedown', 'touchstart'];
@@ -347,8 +401,8 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen bg-[#121318] text-[var(--md-on-surface)]">
-      {/* Subtle Wallpaper Tint + Material You Base Scrim */}
+    <div className="relative min-h-screen bg-[var(--ui-bg-base)] text-[var(--md-on-surface)] transition-colors duration-200">
+      {/* Adaptive Backdrop & Ambient Refraction Blooms */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {!wallpaperFailed && (
           <img
@@ -356,10 +410,24 @@ export default function App() {
             alt=""
             referrerPolicy="no-referrer"
             onError={() => setWallpaperFailed(true)}
-            className="h-full w-full object-cover opacity-15"
+            className="ui-wallpaper-layer h-full w-full scale-[1.02] object-cover"
           />
         )}
-        <div className="absolute inset-0 bg-[#121318]/85" />
+        <div
+          className="ui-ambient-bloom absolute -left-[12%] -top-[18%] h-[58vh] w-[58vw] rounded-full blur-[110px]"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(var(--lg-accent-rgb), 0.42) 0%, transparent 70%)',
+          }}
+        />
+        <div
+          className="ui-ambient-bloom absolute -bottom-[20%] -right-[10%] h-[60vh] w-[55vw] rounded-full blur-[120px]"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(var(--lg-accent-secondary-rgb), 0.36) 0%, transparent 72%)',
+          }}
+        />
+        <div className="ui-scrim-layer absolute inset-0" />
       </div>
 
       {/* Foreground Workspace */}
@@ -378,13 +446,13 @@ export default function App() {
           {apiError && (
             <div
               role="alert"
-              className="flex items-center justify-between gap-4 rounded-2xl border border-[#FFB4AB]/30 bg-[#3A2326] px-4 py-3 text-xs text-[#FFDAD6]"
+              className="liquid-glass flex items-center justify-between gap-4 rounded-2xl border border-[#FFB4AB]/40 bg-[#4A1C22]/55 px-4 py-3 text-xs text-[#FFDAD6]"
             >
               <span>{apiError}</span>
               <button
                 type="button"
                 onClick={refreshWorkspace}
-                className="rounded-full bg-[#4D2D31] px-3.5 py-1 text-xs font-medium text-[#FFDAD6]"
+                className="liquid-glass-btn rounded-full px-3.5 py-1 text-xs font-medium text-[#FFDAD6] cursor-pointer"
               >
                 Retry
               </button>
@@ -398,7 +466,7 @@ export default function App() {
               {[0, 1, 2].map((idx) => (
                 <div
                   key={idx}
-                  className="h-44 animate-pulse rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25]"
+                  className="liquid-glass h-44 animate-pulse rounded-[28px]"
                 />
               ))}
             </div>
@@ -411,7 +479,6 @@ export default function App() {
               onFilterChange={setFilterMode}
               onSelectApp={(app) => setSelectedAppId(app.id)}
               onOpenStore={() => setStoreOpen(true)}
-              onOpenFiles={() => setFilesOpen(true)}
               onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
               isMockMode={IS_MOCK_MODE}
             />
@@ -481,8 +548,10 @@ export default function App() {
         stats={stats}
         apps={apps}
         accentKey={accentKey}
+        uiStyle={uiStyle}
         versionInfo={versionInfo}
         onChangeAccent={handleChangeAccent}
+        onChangeUiStyle={handleChangeUiStyle}
         onClose={() => setSettingsOpen(false)}
         onSettingsUpdated={applySettingsSnapshot}
         onCheckUpdates={checkUpdates}

@@ -29,34 +29,54 @@ const ICON_SIZE = {
 export function AppIcon({ slug, category, size = 'md' }: AppIconProps) {
   const lower = slug.toLowerCase();
   let Icon = Server;
-  let accentClass = 'bg-[#2B2E3B] text-[#B8C4FF]';
+  let gradient =
+    'linear-gradient(145deg, rgba(186, 200, 255, 0.30) 0%, rgba(110, 128, 220, 0.16) 100%)';
+  let textColor = '#DCE4FF';
 
   if (lower.includes('jellyfin') || lower.includes('plex')) {
     Icon = Film;
-    accentClass = 'bg-[#26344A] text-[#9ECAFF]';
+    gradient =
+      'linear-gradient(145deg, rgba(126, 186, 255, 0.34) 0%, rgba(72, 126, 225, 0.18) 100%)';
+    textColor = '#CAE4FF';
   } else if (lower.includes('localai') || lower.includes('ollama')) {
     Icon = BrainCircuit;
-    accentClass = 'bg-[#24383B] text-[#8CE0E6]';
+    gradient =
+      'linear-gradient(145deg, rgba(116, 226, 240, 0.32) 0%, rgba(56, 158, 188, 0.18) 100%)';
+    textColor = '#C4F4FA';
   } else if (lower.includes('immich')) {
     Icon = ImageIcon;
-    accentClass = 'bg-[#312D46] text-[#C8BFFF]';
+    gradient =
+      'linear-gradient(145deg, rgba(196, 174, 255, 0.34) 0%, rgba(126, 98, 220, 0.18) 100%)';
+    textColor = '#E6DDFF';
   } else if (lower.includes('nextcloud')) {
     Icon = Cloud;
-    accentClass = 'bg-[#22354D] text-[#9BD0FF]';
+    gradient =
+      'linear-gradient(145deg, rgba(112, 198, 255, 0.34) 0%, rgba(54, 134, 212, 0.18) 100%)';
+    textColor = '#CBEBFF';
   } else if (lower.includes('adguard') || lower.includes('vaultwarden')) {
     Icon = ShieldCheck;
-    accentClass = 'bg-[#21382B] text-[#A6D5B0]';
+    gradient =
+      'linear-gradient(145deg, rgba(134, 226, 168, 0.32) 0%, rgba(62, 160, 102, 0.18) 100%)';
+    textColor = '#D2F7DF';
   } else if (lower.includes('qbittorrent') || category === 'Utilities') {
     Icon = Download;
-    accentClass = 'bg-[#3E2F26] text-[#FFB59D]';
+    gradient =
+      'linear-gradient(145deg, rgba(255, 178, 144, 0.32) 0%, rgba(212, 112, 76, 0.18) 100%)';
+    textColor = '#FFE2D4';
   }
 
   return (
     <div
-      className={`flex shrink-0 items-center justify-center ${SIZE_CLASSES[size]} ${accentClass}`}
+      style={{
+        background: gradient,
+        color: textColor,
+        boxShadow:
+          'inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 8px 18px -8px rgba(0, 0, 0, 0.55)',
+      }}
+      className={`flex shrink-0 items-center justify-center border border-white/22 backdrop-blur-md ${SIZE_CLASSES[size]}`}
       aria-hidden="true"
     >
-      <Icon size={ICON_SIZE[size]} strokeWidth={1.8} />
+      <Icon size={ICON_SIZE[size]} strokeWidth={1.85} />
     </div>
   );
 }

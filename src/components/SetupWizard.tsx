@@ -247,9 +247,9 @@ export function SetupWizard({
       role="dialog"
       aria-modal="true"
       aria-labelledby="setup-wizard-title"
-      className="fixed inset-0 z-50 flex min-h-screen flex-col items-center justify-center overflow-y-auto bg-[#121318] px-4 py-8 text-[var(--md-on-surface)]"
+      className="fixed inset-0 z-50 flex min-h-screen flex-col items-center justify-center overflow-y-auto bg-[radial-gradient(ellipse_at_top_left,rgba(var(--lg-accent-rgb),0.18),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(var(--lg-accent-secondary-rgb),0.16),transparent_55%),#070a10] px-4 py-8 text-[var(--md-on-surface)]"
     >
-      {/* Subtle Dynamic Material You Ambient Surface Tint */}
+      {/* Subtle Dynamic Liquid Glass Ambient Surface Tint */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
@@ -285,7 +285,7 @@ export function SetupWizard({
             <button
               type="button"
               onClick={onClosePreview}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-outline-variant)] bg-[#1E1F25] px-4 py-1.5 text-xs font-medium text-[#C4C6D0] transition hover:bg-[#282A30] hover:text-[#E4E2E6]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.065] px-4 py-1.5 text-xs font-medium text-[#C4C6D0] transition hover:bg-white/[0.14] hover:text-[#E4E2E6]"
             >
               <X className="h-3.5 w-3.5" />
               Exit Preview
@@ -294,9 +294,9 @@ export function SetupWizard({
         </div>
 
         {/* Main Elevated Material 3 Surface Card */}
-        <div className="overflow-hidden rounded-[28px] border border-[var(--md-outline-variant)] bg-[#1A1B20]">
+        <div className="overflow-hidden rounded-[28px] border border-white/[0.14] bg-white/[0.055]">
           {/* Stepper Rail */}
-          <div className="border-b border-[var(--md-outline-variant)] bg-[#16171C] px-5 py-4 sm:px-7">
+          <div className="border-b border-white/[0.14] bg-white/[0.045] px-5 py-4 sm:px-7">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {STEPS.map((item) => {
                 const Icon = item.icon;
@@ -310,7 +310,7 @@ export function SetupWizard({
                         ? 'bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
                         : completed
                           ? 'bg-[#213328] text-[#A6D5B0]'
-                          : 'bg-[#1E1F25] text-[#8E9099]'
+                          : 'bg-white/[0.065] text-[#8E9099]'
                     }`}
                   >
                     <span
@@ -319,7 +319,7 @@ export function SetupWizard({
                           ? 'bg-[var(--md-primary)] text-[var(--md-on-primary)]'
                           : completed
                             ? 'bg-[#A6D5B0] text-[#0F381E]'
-                            : 'bg-[#282A30] text-[#9E9FA8]'
+                            : 'bg-white/[0.11] text-[#9E9FA8]'
                       }`}
                     >
                       {completed ? <Check className="h-3 w-3" /> : item.id}
@@ -363,7 +363,7 @@ export function SetupWizard({
 
                 <div>
                   <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#9E9FA8]">
-                    Choose Material You Accent
+                    Choose Liquid Glass Accent
                   </p>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {Object.values(MATERIAL_ACCENTS).map((palette) => {
@@ -376,7 +376,7 @@ export function SetupWizard({
                           className={`flex items-center justify-between gap-3 rounded-3xl border p-4 text-left transition ${
                             active
                               ? 'border-[var(--md-primary)] bg-[#262830]'
-                              : 'border-[var(--md-outline-variant)] bg-[#1E1F25] hover:bg-[#24262D]'
+                              : 'border-white/[0.14] bg-white/[0.065] hover:bg-[#24262D]'
                           }`}
                         >
                           <div className="flex items-center gap-3.5">
@@ -411,7 +411,7 @@ export function SetupWizard({
                 </div>
 
                 {/* Compact Live Theme Surface Preview */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-4 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.14] bg-white/[0.065] px-4 py-3.5">
                   <div className="flex items-center gap-3">
                     <span className="h-2.5 w-2.5 rounded-full bg-[var(--md-primary)]" />
                     <span className="text-xs text-[#C4C6D0]">
@@ -467,7 +467,7 @@ export function SetupWizard({
                         if (error) setError(null);
                       }}
                       placeholder="aether-node-01"
-                      className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#282A30] px-4 py-3 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="w-full rounded-2xl border border-white/[0.14] bg-white/[0.11] px-4 py-3 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <p className="mt-1.5 text-[11px] text-[#9E9FA8]">
                       1–63 letters, numbers, or hyphens. Applied via <span className="font-mono">hostnamectl</span> on Ubuntu.
@@ -494,7 +494,7 @@ export function SetupWizard({
                             if (error) setError(null);
                           }}
                           placeholder="Minimum 8 characters"
-                          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#282A30] px-4 py-3 pr-11 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                          className="w-full rounded-2xl border border-white/[0.14] bg-white/[0.11] px-4 py-3 pr-11 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -529,7 +529,7 @@ export function SetupWizard({
                           if (error) setError(null);
                         }}
                         placeholder="Re-enter password"
-                        className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#282A30] px-4 py-3 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-2xl border border-white/[0.14] bg-white/[0.11] px-4 py-3 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -539,7 +539,7 @@ export function SetupWizard({
                       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs ${
                         passwordLongEnough
                           ? 'bg-[#213328] text-[#A6D5B0]'
-                          : 'bg-[#282A30] text-[#9E9FA8]'
+                          : 'bg-white/[0.11] text-[#9E9FA8]'
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -549,7 +549,7 @@ export function SetupWizard({
                       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs ${
                         passwordsMatch
                           ? 'bg-[#213328] text-[#A6D5B0]'
-                          : 'bg-[#282A30] text-[#9E9FA8]'
+                          : 'bg-white/[0.11] text-[#9E9FA8]'
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -581,7 +581,7 @@ export function SetupWizard({
 
                 {/* Detected Hardware Summary */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4">
+                  <div className="rounded-2xl border border-white/[0.14] bg-white/[0.065] p-4">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-[#9E9FA8]">
                       Processor
                     </p>
@@ -592,7 +592,7 @@ export function SetupWizard({
                       {envInfo ? `${envInfo.cpu.cores} logical cores` : 'Checking topology'}
                     </p>
                   </div>
-                  <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4">
+                  <div className="rounded-2xl border border-white/[0.14] bg-white/[0.065] p-4">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-[#9E9FA8]">
                       Memory
                     </p>
@@ -601,7 +601,7 @@ export function SetupWizard({
                     </p>
                     <p className="mt-0.5 text-xs text-[#9E9FA8]">Available for containers</p>
                   </div>
-                  <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4">
+                  <div className="rounded-2xl border border-white/[0.14] bg-white/[0.065] p-4">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-[#9E9FA8]">
                       GPU Acceleration
                     </p>
@@ -649,7 +649,7 @@ export function SetupWizard({
                             className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
                               selected
                                 ? 'border-[var(--md-primary)] bg-[#262830]'
-                                : 'border-[var(--md-outline-variant)] bg-[#1E1F25] hover:bg-[#24262D]'
+                                : 'border-white/[0.14] bg-white/[0.065] hover:bg-[#24262D]'
                             }`}
                           >
                             <FolderOpen
@@ -678,7 +678,7 @@ export function SetupWizard({
                           if (error) setError(null);
                         }}
                         placeholder="/mnt/pool/apps"
-                        className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#282A30] px-4 py-3 font-mono text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-2xl border border-white/[0.14] bg-white/[0.11] px-4 py-3 font-mono text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                       <p className="mt-1.5 text-[11px] text-[#9E9FA8]">
                         Saved to <span className="font-mono">APPS_BASE_DIR</span> in <span className="font-mono">/opt/server-os/.env</span>. System folders like <span className="font-mono">/etc</span> or <span className="font-mono">/var</span> are blocked.
@@ -688,7 +688,7 @@ export function SetupWizard({
                 </div>
 
                 {/* Default GPU Acceleration Toggle */}
-                <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4">
+                <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.14] bg-white/[0.065] p-4">
                   <div>
                     <p className="text-sm font-semibold text-[#E4E2E6]">
                       Default GPU Acceleration for New Apps
@@ -706,7 +706,7 @@ export function SetupWizard({
                     className={`relative h-8 w-14 shrink-0 rounded-full border transition ${
                       defaultGpu
                         ? 'border-[var(--md-primary)] bg-[var(--md-primary)]'
-                        : 'border-[#5C5E67] bg-[#282A30]'
+                        : 'border-[#5C5E67] bg-white/[0.11]'
                     }`}
                   >
                     <span
@@ -740,7 +740,7 @@ export function SetupWizard({
                   </p>
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <label
                     htmlFor="setup-cf-token"
                     className="mb-1.5 block text-xs font-medium text-[#C4C6D0]"
@@ -753,7 +753,7 @@ export function SetupWizard({
                     value={cloudflareToken}
                     onChange={(e) => setCloudflareToken(e.target.value)}
                     placeholder="eyJhIjoi... or sudo cloudflared service install eyJ..."
-                    className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#282A30] px-4 py-3 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                    className="w-full rounded-2xl border border-white/[0.14] bg-white/[0.11] px-4 py-3 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                   />
                   <p className="mt-2 text-[11px] text-[#9E9FA8]">
                     Paste either the connector token or the full <span className="font-mono">cloudflared</span> / <span className="font-mono">docker run</span> snippet. You can also configure or skip this later in System Settings.
@@ -761,26 +761,26 @@ export function SetupWizard({
                 </div>
 
                 {/* Configuration Review */}
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#16171C] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.045] p-5">
                   <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#9E9FA8]">
                     Ready to Apply
                   </p>
                   <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1E1F25] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.065] px-3.5 py-2.5">
                       <span className="text-[#9E9FA8]">Theme</span>
                       <span className="font-medium text-[#E4E2E6]">{activePalette.label}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1E1F25] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.065] px-3.5 py-2.5">
                       <span className="text-[#9E9FA8]">Hostname</span>
                       <span className="font-mono font-medium text-[#E4E2E6]">{hostname}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1E1F25] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.065] px-3.5 py-2.5">
                       <span className="text-[#9E9FA8]">App Data</span>
                       <span className="truncate font-mono font-medium text-[#E4E2E6]">
                         {appsBaseDir}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1E1F25] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.065] px-3.5 py-2.5">
                       <span className="text-[#9E9FA8]">GPU Default</span>
                       <span className="font-medium text-[#E4E2E6]">
                         {defaultGpu ? 'Enabled' : 'Disabled'}
@@ -792,14 +792,14 @@ export function SetupWizard({
             )}
 
             {/* Footer Navigation Actions */}
-            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--md-outline-variant)] pt-6">
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.14] pt-6">
               <div>
                 {step > 1 && (
                   <button
                     type="button"
                     onClick={handleBack}
                     disabled={submitting}
-                    className="inline-flex items-center gap-2 rounded-full border border-[var(--md-outline-variant)] px-5 py-2.5 text-xs font-medium text-[#C4C6D0] transition hover:bg-[#282A30] disabled:opacity-40"
+                    className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] px-5 py-2.5 text-xs font-medium text-[#C4C6D0] transition hover:bg-white/[0.14] disabled:opacity-40"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     Back
@@ -813,7 +813,7 @@ export function SetupWizard({
                     type="button"
                     onClick={() => finishSetup(true)}
                     disabled={submitting}
-                    className="rounded-full border border-[var(--md-outline-variant)] px-5 py-2.5 text-xs font-medium text-[#C4C6D0] transition hover:bg-[#282A30] disabled:opacity-40"
+                    className="rounded-full border border-white/[0.14] px-5 py-2.5 text-xs font-medium text-[#C4C6D0] transition hover:bg-white/[0.14] disabled:opacity-40"
                   >
                     Skip Tunnel &amp; Finish
                   </button>

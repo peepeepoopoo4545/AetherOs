@@ -296,14 +296,14 @@ export function ConfigureInstallModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="configure-install-title"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-3 sm:p-5"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-3 sm:p-5"
     >
       <form
         onSubmit={handleSubmit}
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet "
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-[var(--md-outline-variant)] px-5 py-4 sm:px-6">
+        <div className="flex items-center justify-between gap-4 border-b border-white/[0.14] px-5 py-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <AppIcon slug={safeSlug} category={defaults.category} size="sm" />
             <div className="min-w-0">
@@ -323,7 +323,7 @@ export function ConfigureInstallModal({
             type="button"
             onClick={onClose}
             aria-label="Close Configure and Install"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#282A30] text-[var(--md-on-surface-variant)] transition-colors hover:bg-[#33353C] hover:text-[var(--md-on-surface)]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.11] text-[var(--md-on-surface-variant)] transition-colors hover:bg-white/[0.19] hover:text-[var(--md-on-surface)]"
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -354,13 +354,13 @@ export function ConfigureInstallModal({
                   onChange={(e) => setImage(e.target.value)}
                   placeholder="e.g. linuxserver/plex"
                   required
-                  className="h-10 flex-1 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="h-10 flex-1 rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={inspecting || !image.trim()}
                   onClick={() => void runInspect(image)}
-                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] disabled:opacity-50"
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-white/[0.19] disabled:opacity-50"
                 >
                   {inspecting ? (
                     <Loader2 size={13} className="animate-spin" aria-hidden="true" />
@@ -395,7 +395,7 @@ export function ConfigureInstallModal({
                 type="text"
                 value={appName}
                 onChange={(e) => setAppName(e.target.value)}
-                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
 
@@ -411,7 +411,7 @@ export function ConfigureInstallModal({
                 type="text"
                 value={containerSlug}
                 onChange={(e) => setContainerSlug(e.target.value)}
-                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
 
@@ -428,7 +428,7 @@ export function ConfigureInstallModal({
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
                 placeholder="e.g., tunnel run --token ..."
-                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
+                className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 font-mono text-xs text-[var(--md-on-surface)] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
 
@@ -443,7 +443,7 @@ export function ConfigureInstallModal({
                 id="cfg-network-mode"
                 value={networkMode}
                 onChange={(e) => setNetworkMode(e.target.value === 'host' ? 'host' : 'bridge')}
-                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
               >
                 <option value="bridge">Bridge (Mapped Ports)</option>
                 <option value="host">Host Network</option>
@@ -461,7 +461,7 @@ export function ConfigureInstallModal({
                 id="cfg-webui-protocol"
                 value={protocol}
                 onChange={(e) => setProtocol(e.target.value === 'https' ? 'https' : 'http')}
-                className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
               >
                 <option value="http">http://</option>
                 <option value="https">https://</option>
@@ -470,10 +470,10 @@ export function ConfigureInstallModal({
           </div>
 
           {/* GPU Acceleration Switch */}
-          <div className="flex items-center justify-between gap-4 rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318] p-4">
+          <div className="flex items-center justify-between gap-4 rounded-3xl border border-white/[0.14] bg-black/30 p-4">
             <div className="flex items-start gap-3">
               <div
-                className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#282A30]"
+                className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-white/[0.11]"
                 style={{ color: gpuEnabled ? 'var(--md-primary)' : '#8E9099' }}
               >
                 <Zap size={16} aria-hidden="true" />
@@ -504,7 +504,7 @@ export function ConfigureInstallModal({
               className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
                 gpuEnabled
                   ? ''
-                  : 'border border-[var(--md-outline-variant)] bg-[#282A30]'
+                  : 'border border-white/[0.14] bg-white/[0.11]'
               }`}
             >
               <span
@@ -517,7 +517,7 @@ export function ConfigureInstallModal({
           </div>
 
           {/* Ports Section */}
-          <section className="space-y-2.5 rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318] p-4">
+          <section className="space-y-2.5 rounded-3xl border border-white/[0.14] bg-black/30 p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
                 <Network size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
@@ -526,7 +526,7 @@ export function ConfigureInstallModal({
               <button
                 type="button"
                 onClick={handleAddPort}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-[#282A30] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-white/[0.11] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
               >
                 <Plus size={12} aria-hidden="true" />
                 <span>Add Port</span>
@@ -534,7 +534,7 @@ export function ConfigureInstallModal({
             </div>
 
             {networkMode === 'host' ? (
-              <p className="rounded-xl bg-[#1E1F25] px-3 py-2 text-xs text-[#C4C6D0]">
+              <p className="rounded-xl bg-white/[0.065] px-3 py-2 text-xs text-[#C4C6D0]">
                 Using <span className="font-mono text-[#E4E2E6]">network_mode: host</span> — container shares the host IP and ports directly, so port mappings are omitted.
               </p>
             ) : ports.length === 0 ? (
@@ -553,7 +553,7 @@ export function ConfigureInstallModal({
                       }
                       aria-label={`Host port ${idx + 1}`}
                       placeholder="Host"
-                      className="col-span-4 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[var(--md-on-surface)] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      className="col-span-4 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                     <input
                       type="number"
@@ -565,7 +565,7 @@ export function ConfigureInstallModal({
                       }
                       aria-label={`Container port ${idx + 1}`}
                       placeholder="Container"
-                      className="col-span-4 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[var(--md-on-surface)] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      className="col-span-4 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                     <select
                       value={p.protocol}
@@ -573,7 +573,7 @@ export function ConfigureInstallModal({
                         handleUpdatePort(idx, { protocol: e.target.value === 'udp' ? 'udp' : 'tcp' })
                       }
                       aria-label={`Protocol ${idx + 1}`}
-                      className="col-span-3 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-2.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="col-span-3 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-2.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                     >
                       <option value="tcp">TCP</option>
                       <option value="udp">UDP</option>
@@ -582,7 +582,7 @@ export function ConfigureInstallModal({
                       type="button"
                       onClick={() => handleRemovePort(idx)}
                       aria-label={`Remove port ${idx + 1}`}
-                      className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[#FFB4AB]"
+                      className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[#FFB4AB]"
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </button>
@@ -593,7 +593,7 @@ export function ConfigureInstallModal({
           </section>
 
           {/* Volumes Section */}
-          <section className="space-y-2.5 rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318] p-4">
+          <section className="space-y-2.5 rounded-3xl border border-white/[0.14] bg-black/30 p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
                 <FolderInput size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
@@ -602,7 +602,7 @@ export function ConfigureInstallModal({
               <button
                 type="button"
                 onClick={handleAddVolume}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-[#282A30] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-white/[0.11] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
               >
                 <Plus size={12} aria-hidden="true" />
                 <span>Add Volume</span>
@@ -621,7 +621,7 @@ export function ConfigureInstallModal({
                       onChange={(e) => handleUpdateVolume(idx, { hostPath: e.target.value })}
                       aria-label={`Host path ${idx + 1}`}
                       placeholder="/opt/server-os/apps/..."
-                      className="col-span-6 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="col-span-6 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <input
                       type="text"
@@ -629,13 +629,13 @@ export function ConfigureInstallModal({
                       onChange={(e) => handleUpdateVolume(idx, { containerPath: e.target.value })}
                       aria-label={`Container path ${idx + 1}`}
                       placeholder="/config"
-                      className="col-span-5 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="col-span-5 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => handleRemoveVolume(idx)}
                       aria-label={`Remove volume ${idx + 1}`}
-                      className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[#FFB4AB]"
+                      className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[#FFB4AB]"
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </button>
@@ -646,7 +646,7 @@ export function ConfigureInstallModal({
           </section>
 
           {/* Environment Variables Section */}
-          <section className="space-y-2.5 rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318] p-4">
+          <section className="space-y-2.5 rounded-3xl border border-white/[0.14] bg-black/30 p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
                 <Terminal size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
@@ -655,7 +655,7 @@ export function ConfigureInstallModal({
               <button
                 type="button"
                 onClick={handleAddEnv}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-[#282A30] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-white/[0.11] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
               >
                 <Plus size={12} aria-hidden="true" />
                 <span>Add Variable</span>
@@ -674,7 +674,7 @@ export function ConfigureInstallModal({
                       onChange={(e) => handleUpdateEnv(idx, { key: e.target.value })}
                       aria-label={`Env key ${idx + 1}`}
                       placeholder="KEY"
-                      className="col-span-5 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="col-span-5 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <input
                       type="text"
@@ -682,13 +682,13 @@ export function ConfigureInstallModal({
                       onChange={(e) => handleUpdateEnv(idx, { value: e.target.value })}
                       aria-label={`Env value ${idx + 1}`}
                       placeholder="VALUE"
-                      className="col-span-6 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="col-span-6 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => handleRemoveEnv(idx)}
                       aria-label={`Remove variable ${idx + 1}`}
-                      className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[#FFB4AB]"
+                      className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[#FFB4AB]"
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </button>
@@ -699,7 +699,7 @@ export function ConfigureInstallModal({
           </section>
 
           {/* Collapsible Compose YAML Preview */}
-          <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318] p-4">
+          <div className="rounded-3xl border border-white/[0.14] bg-black/30 p-4">
             <button
               type="button"
               onClick={() => setShowYamlPreview((v) => !v)}
@@ -716,7 +716,7 @@ export function ConfigureInstallModal({
             </button>
 
             {showYamlPreview && (
-              <pre className="mt-3 max-h-52 overflow-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-3 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface)]">
+              <pre className="mt-3 max-h-52 overflow-auto rounded-2xl border border-white/[0.14] bg-white/[0.055] p-3 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface)]">
                 {generatedComposeYaml}
               </pre>
             )}
@@ -724,11 +724,11 @@ export function ConfigureInstallModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-[var(--md-outline-variant)] px-5 py-4 sm:px-6">
+        <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.14] px-5 py-4 sm:px-6">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+            className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
           >
             Cancel
           </button>

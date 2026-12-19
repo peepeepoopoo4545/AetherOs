@@ -198,7 +198,7 @@ export function ContainerDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-app-title"
-        className="fixed inset-0 z-50 flex justify-end bg-black/75"
+        className="fixed inset-0 z-50 flex justify-end bg-[#05080f]/52 backdrop-blur-md"
       >
         <button
           type="button"
@@ -207,9 +207,9 @@ export function ContainerDrawer({
           className="flex-1 cursor-default"
         />
 
-        <aside className="flex h-full w-full max-w-2xl flex-col rounded-l-3xl border-l border-[var(--md-outline-variant)] bg-[#1E1F25] shadow-2xl">
+        <aside className="flex h-full w-full max-w-2xl flex-col rounded-l-3xl liquid-glass-sheet">
           {/* Drawer Header */}
-          <div className="flex items-start justify-between gap-4 border-b border-[var(--md-outline-variant)] px-5 py-4 sm:px-6">
+          <div className="flex items-start justify-between gap-4 border-b border-white/[0.14] px-5 py-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3.5">
               <AppIcon slug={app.slug} category={app.category} size="md" />
               <div className="min-w-0">
@@ -234,10 +234,10 @@ export function ContainerDrawer({
                   {app.image} · ID {app.id.slice(0, 12)}
                 </p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[#C4C6D0]">
-                  <span className="rounded-full bg-[#282A30] px-2.5 py-0.5">
+                  <span className="rounded-full bg-white/[0.11] px-2.5 py-0.5">
                     CPU {app.cpuPercent.toFixed(1)}%
                   </span>
-                  <span className="rounded-full bg-[#282A30] px-2.5 py-0.5">
+                  <span className="rounded-full bg-white/[0.11] px-2.5 py-0.5">
                     RAM {app.memoryMb} MB
                   </span>
                 </div>
@@ -279,7 +279,7 @@ export function ContainerDrawer({
                 type="button"
                 onClick={onClose}
                 aria-label="Close container management drawer"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282A30] text-[var(--md-on-surface-variant)] hover:bg-[#33353C] hover:text-[var(--md-on-surface)]"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.11] text-[var(--md-on-surface-variant)] hover:bg-white/[0.19] hover:text-[var(--md-on-surface)]"
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -287,9 +287,9 @@ export function ContainerDrawer({
           </div>
 
           {/* Lifecycle Controls + GPU Passthrough Toggle */}
-          <div className="space-y-4 border-b border-[var(--md-outline-variant)] px-5 py-4 sm:px-6">
+          <div className="space-y-4 border-b border-white/[0.14] px-5 py-4 sm:px-6">
             {/* GPU Passthrough Row */}
-            <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-4 py-3">
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.14] bg-black/30 px-4 py-3">
               <div>
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
                   <Zap
@@ -320,7 +320,7 @@ export function ContainerDrawer({
                     : undefined
                 }
                 className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-                  app.gpuEnabled ? '' : 'bg-[#282A30] border border-[var(--md-outline-variant)]'
+                  app.gpuEnabled ? '' : 'bg-white/[0.11] border border-white/[0.14]'
                 }`}
               >
                 <span
@@ -353,7 +353,7 @@ export function ContainerDrawer({
                   type="button"
                   disabled={!isRunning || busyAction !== null}
                   onClick={() => handleAction('stop')}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] disabled:opacity-40 whitespace-nowrap"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-white/[0.19] disabled:opacity-40 whitespace-nowrap"
                 >
                   <Square size={13} aria-hidden="true" />
                   <span>{busyAction === 'stop' ? 'Stopping...' : 'Stop'}</span>
@@ -363,7 +363,7 @@ export function ContainerDrawer({
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() => handleAction('restart')}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[#33353C] disabled:opacity-40 whitespace-nowrap"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] transition-colors hover:bg-white/[0.19] disabled:opacity-40 whitespace-nowrap"
                 >
                   <RotateCw size={13} aria-hidden="true" />
                   <span>{busyAction === 'restart' ? 'Restarting...' : 'Restart'}</span>
@@ -399,7 +399,7 @@ export function ContainerDrawer({
                     setBusyAction(null);
                   }
                 }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-40"
               >
                 <ArrowUpCircle size={13} aria-hidden="true" />
                 <span>{busyAction === 'update' ? 'Updating...' : 'Update Container'}</span>
@@ -420,7 +420,7 @@ export function ContainerDrawer({
                     setBusyAction(null);
                   }
                 }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-40"
               >
                 <Archive size={13} aria-hidden="true" />
                 <span>{busyAction === 'backup' ? 'Backing up...' : 'Backup Now'}</span>
@@ -430,7 +430,7 @@ export function ContainerDrawer({
                 type="button"
                 disabled={!isRunning}
                 onClick={() => onOpenContainerShell(app)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-40"
               >
                 <Terminal size={13} aria-hidden="true" />
                 <span>Container Shell</span>
@@ -438,7 +438,7 @@ export function ContainerDrawer({
             </div>
 
             {updateStreamMsg && (
-              <p className="rounded-xl bg-[#121318] px-3 py-2 font-mono text-[11px] text-[#C4C6D0]">
+              <p className="rounded-xl bg-black/30 px-3 py-2 font-mono text-[11px] text-[#C4C6D0]">
                 {updateStreamMsg}
               </p>
             )}
@@ -451,7 +451,7 @@ export function ContainerDrawer({
           </div>
 
           {/* Inspection Tabs */}
-          <div className="flex items-center gap-1.5 border-b border-[var(--md-outline-variant)] px-5 py-2.5 sm:px-6">
+          <div className="flex items-center gap-1.5 border-b border-white/[0.14] px-5 py-2.5 sm:px-6">
             {(
               [
                 ['logs', 'Logs'],
@@ -476,7 +476,7 @@ export function ContainerDrawer({
                   className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     active
                       ? ''
-                      : 'text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)]'
+                      : 'text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]'
                   }`}
                 >
                   {label}
@@ -499,13 +499,13 @@ export function ContainerDrawer({
                       const fresh = await onFetchLogs(app.id);
                       setLogs(fresh);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#282A30] px-3 py-1.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.11] px-3 py-1.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                   >
                     <RefreshCw size={12} aria-hidden="true" />
                     <span>Refresh</span>
                   </button>
                 </div>
-                <div className="flex-1 overflow-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface-variant)]">
+                <div className="flex-1 overflow-auto rounded-2xl border border-white/[0.14] bg-black/30 p-4 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface-variant)]">
                   {logs.length === 0 ? (
                     <p className="text-[#8E9099]">No log lines available for this container yet.</p>
                   ) : (
@@ -522,7 +522,7 @@ export function ContainerDrawer({
             {activeTab === 'config' && (
               <div className="space-y-6">
                 {/* Web UI Protocol & Primary Port Override */}
-                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 space-y-3">
+                <div className="rounded-2xl border border-white/[0.14] bg-black/30 p-4 space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
                     <Globe size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
                     <span>Web UI Protocol &amp; Launch URL</span>
@@ -535,7 +535,7 @@ export function ContainerDrawer({
                         onChange={(e) =>
                           setOverrideProtocol(e.target.value === 'https' ? 'https' : 'http')
                         }
-                        className="h-9 w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 text-xs text-[#E4E2E6]"
+                        className="h-9 w-full rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 text-xs text-[#E4E2E6]"
                       >
                         <option value="http">http://</option>
                         <option value="https">https://</option>
@@ -550,7 +550,7 @@ export function ContainerDrawer({
                         value={overridePort}
                         onChange={(e) => setOverridePort(e.target.value)}
                         placeholder="e.g., 8096"
-                        className="h-9 w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[#E4E2E6]"
+                        className="h-9 w-full rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[#E4E2E6]"
                       />
                     </div>
                     <div>
@@ -562,7 +562,7 @@ export function ContainerDrawer({
                         value={overrideCustomUrl}
                         onChange={(e) => setOverrideCustomUrl(e.target.value)}
                         placeholder="https://app.example.com"
-                        className="h-9 w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[#E4E2E6]"
+                        className="h-9 w-full rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[#E4E2E6]"
                       />
                     </div>
                   </div>
@@ -596,7 +596,7 @@ export function ContainerDrawer({
                 </div>
 
                 {/* Resource Caps: CPU & RAM */}
-                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 space-y-3">
+                <div className="rounded-2xl border border-white/[0.14] bg-black/30 p-4 space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
                     <Gauge size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
                     <span>Memory &amp; CPU Resource Limits</span>
@@ -679,7 +679,7 @@ export function ContainerDrawer({
                             { hostPort: 8088, containerPort: 80, protocol: 'tcp' },
                           ])
                         }
-                        className="inline-flex h-7 items-center gap-1 rounded-full bg-[#282A30] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                        className="inline-flex h-7 items-center gap-1 rounded-full bg-white/[0.11] px-3 text-[11px] font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                       >
                         <Plus size={12} aria-hidden="true" />
                         <span>Add Port</span>
@@ -692,9 +692,9 @@ export function ContainerDrawer({
                       <p className="text-[11px] text-[var(--md-on-surface-variant)]">
                         Stop this container to edit its port mappings.
                       </p>
-                      <div className="overflow-hidden rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318]">
+                      <div className="overflow-hidden rounded-2xl border border-white/[0.14] bg-black/30">
                         <table className="w-full text-left text-xs">
-                          <thead className="border-b border-[var(--md-outline-variant)] bg-[#1A1B20] text-[var(--md-on-surface-variant)]">
+                          <thead className="border-b border-white/[0.14] bg-white/[0.055] text-[var(--md-on-surface-variant)]">
                             <tr>
                               <th className="px-4 py-2.5 font-medium">Host Port</th>
                               <th className="px-4 py-2.5 font-medium">Container Port</th>
@@ -724,7 +724,7 @@ export function ContainerDrawer({
                       </div>
                     </>
                   ) : (
-                    <div className="space-y-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4">
+                    <div className="space-y-3 rounded-2xl border border-white/[0.14] bg-black/30 p-4">
                       <p className="text-[11px] text-[var(--md-on-surface-variant)]">
                         Updates <span className="font-mono">docker-compose.yml</span> and recreates the stopped container so the new bindings apply on next start.
                       </p>
@@ -753,7 +753,7 @@ export function ContainerDrawer({
                                   )
                                 }
                                 aria-label={`Edit host port ${idx + 1}`}
-                                className="col-span-4 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[#E4E2E6] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                className="col-span-4 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[#E4E2E6] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                               />
                               <input
                                 type="number"
@@ -770,7 +770,7 @@ export function ContainerDrawer({
                                   )
                                 }
                                 aria-label={`Edit container port ${idx + 1}`}
-                                className="col-span-4 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-3 font-mono text-xs text-[#E4E2E6] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                className="col-span-4 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-3 font-mono text-xs text-[#E4E2E6] [appearance:textfield] focus:border-[var(--md-primary)] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                               />
                               <select
                                 value={p.protocol}
@@ -784,7 +784,7 @@ export function ContainerDrawer({
                                   )
                                 }
                                 aria-label={`Edit protocol ${idx + 1}`}
-                                className="col-span-3 h-9 rounded-xl border border-[var(--md-outline-variant)] bg-[#1E1F25] px-2.5 text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                                className="col-span-3 h-9 rounded-xl border border-white/[0.14] bg-white/[0.065] px-2.5 text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                               >
                                 <option value="tcp">TCP</option>
                                 <option value="udp">UDP</option>
@@ -793,7 +793,7 @@ export function ContainerDrawer({
                                 type="button"
                                 onClick={() => setDraftPorts((prev) => prev.filter((_, i) => i !== idx))}
                                 aria-label={`Remove port mapping ${idx + 1}`}
-                                className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[#FFB4AB]"
+                                className="col-span-1 flex h-9 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[#FFB4AB]"
                               >
                                 <Trash2 size={14} aria-hidden="true" />
                               </button>
@@ -849,9 +849,9 @@ export function ContainerDrawer({
                   <h3 className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
                     Environment Variables
                   </h3>
-                  <div className="mt-2 overflow-hidden rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318]">
+                  <div className="mt-2 overflow-hidden rounded-2xl border border-white/[0.14] bg-black/30">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[var(--md-outline-variant)] bg-[#1A1B20] text-[var(--md-on-surface-variant)]">
+                      <thead className="border-b border-white/[0.14] bg-white/[0.055] text-[var(--md-on-surface-variant)]">
                         <tr>
                           <th className="px-4 py-2.5 font-medium">Key</th>
                           <th className="px-4 py-2.5 font-medium">Value</th>
@@ -910,7 +910,7 @@ export function ContainerDrawer({
                 <p className="font-mono text-[11px] text-[var(--md-on-surface-variant)]">
                   {app.composePath || `/opt/server-os/apps/${app.slug}/docker-compose.yml`}
                 </p>
-                <pre className="overflow-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface)]">
+                <pre className="overflow-auto rounded-2xl border border-white/[0.14] bg-black/30 p-4 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface)]">
                   {app.composeYaml || '# Compose configuration managed externally'}
                 </pre>
               </div>

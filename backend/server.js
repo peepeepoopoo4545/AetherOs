@@ -101,12 +101,14 @@ try {
 // --- Persistent Settings & Overrides Helpers ---
 const DEFAULT_SETTINGS = {
   accentKey: 'lavender',
+  uiStyle: 'liquid-glass',
   autoLockMinutes: 0,
   defaultGpuForNewApps: true,
   backupDir: DEFAULT_BACKUP_DIR,
   githubRepo: process.env.GITHUB_REPO || '',
   githubBranch: process.env.GITHUB_BRANCH || 'main',
 };
+const VALID_UI_STYLES = ['liquid-glass', 'material-you', 'obsidian', 'nordic'];
 
 function loadJsonFile(filePath, fallback) {
   try {
@@ -165,7 +167,13 @@ function persistEnvUpdates(updates) {
   }
 }
 
-// --- Auth Helpers ---
+// --- Auth & Session Helpers ---
+const SESSION_COOKIE_NAME = 'aetheros_session';
+const SESSION_TTL_SEC = 24 * 60 * 60;
+const SESSION_TTL_MS = SESSION_TTL_SEC * 1000;
+const PASSIVE_AUTH_PATHS = new Set(['/api/stats', '/api/system/version', '/api/auth/status']);
+const activeSessions = new Map();
+
 function getConfiguredAdminPassword() {
   return (process.env.ADMIN_PASSWORD || '').trim();
 }
@@ -177,6 +185,23 @@ function hasAnyAdminCredential() {
 function hashPasswordScrypt(password, saltHex = crypto.randomBytes(16).toString('hex')) {
   const derived = crypto.scryptSync(password, saltHex, 64).toString('hex');
   return `${saltHex}:${derived}`;
+}
+
+function saveAdminPasswordHash(password, extraEnvUpdates = {}) {
+  const hashRecord = hashPasswordScrypt(password);
+  const tmpFile = `${AUTH_HASH_FILE}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+  fs.writeFileSync(tmpFile, hashRecord, { mode: 0o600 });
+  fs.chmodSync(tmpFile, 0o600);
+  fs.renameSync(tmpFile, AUTH_HASH_FILE);
+  claimedPasswordRecord = hashRecord;
+
+  const envUpdates = {
+    ...extraEnvUpdates,
+    ADMIN_PASSWORD: '',
+  };
+  persistEnvUpdates(envUpdates);
+  process.env.ADMIN_PASSWORD = '';
+  return hashRecord;
 }
 
 function verifyPassword(inputPassword) {
@@ -197,45 +222,183 @@ function verifyPassword(inputPassword) {
   return false;
 }
 
+function getAutoLockMs() {
+  const mins = Number(getSettings().autoLockMinutes) || 0;
+  return mins > 0 ? mins * 60 * 1000 : 0;
+}
+
+function pruneExpiredSessions(now = Date.now()) {
+  const autoLockMs = getAutoLockMs();
+  for (const [sid, session] of activeSessions.entries()) {
+    if (now - session.createdAt >= SESSION_TTL_MS) {
+      activeSessions.delete(sid);
+    } else if (autoLockMs > 0 && now - session.lastActivityAt > autoLockMs) {
+      activeSessions.delete(sid);
+    }
+  }
+}
+
 function signSessionToken() {
+  const now = Date.now();
+  pruneExpiredSessions(now);
+  const sid = crypto.randomBytes(16).toString('hex');
+  activeSessions.set(sid, {
+    createdAt: now,
+    lastActivityAt: now,
+  });
   const payload = {
     sub: 'admin',
-    iat: Date.now(),
-    exp: Date.now() + 24 * 60 * 60 * 1000,
-    nonce: crypto.randomBytes(8).toString('hex'),
+    sid,
+    iat: now,
+    exp: now + SESSION_TTL_MS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', sessionSecret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
-function verifySessionToken(token) {
-  if (typeof token !== 'string' || !token.includes('.')) return false;
+function verifySessionToken(token, { touch = false } = {}) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
   const [encoded, sig] = token.split('.');
-  if (!encoded || !sig) return false;
+  if (!encoded || !sig) return null;
   const expectedSig = crypto.createHmac('sha256', sessionSecret).update(encoded).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
-    return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const now = Date.now();
+    if (typeof parsed.exp !== 'number' || parsed.exp <= now) return null;
+    if (typeof parsed.sid !== 'string' || !parsed.sid) return null;
+    const session = activeSessions.get(parsed.sid);
+    if (!session) return null;
+    const autoLockMs = getAutoLockMs();
+    if (autoLockMs > 0 && now - session.lastActivityAt > autoLockMs) {
+      activeSessions.delete(parsed.sid);
+      return null;
+    }
+    if (touch) {
+      session.lastActivityAt = now;
+    }
+    return { sid: parsed.sid, session };
+  } catch {
+    return null;
+  }
+}
+
+function revokeSessionToken(token) {
+  const verified = verifySessionToken(token, { touch: false });
+  if (verified) {
+    activeSessions.delete(verified.sid);
+  }
+}
+
+function parseCookies(req) {
+  const raw = req.headers?.cookie;
+  const cookies = {};
+  if (typeof raw !== 'string' || !raw) return cookies;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
+}
+
+function isHttpsRequest(req) {
+  const forwardedProto = String(req.headers?.['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return Boolean(req.secure || forwardedProto === 'https');
+}
+
+function formatSessionCookie(req, token, maxAgeSec) {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
+  ];
+  if (isHttpsRequest(req)) {
+    attrs.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Strict');
+  }
+  return attrs.join('; ');
+}
+
+function setSessionCookie(req, res, token, maxAgeSec = SESSION_TTL_SEC) {
+  res.setHeader('Set-Cookie', formatSessionCookie(req, token, maxAgeSec));
+}
+
+function clearSessionCookie(req, res) {
+  res.setHeader('Set-Cookie', formatSessionCookie(req, '', 0));
+}
+
+function isSameOriginRequest(req) {
+  const origin = req.headers?.origin;
+  if (typeof origin !== 'string' || !origin) return false;
+  const expectedHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!expectedHost) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === expectedHost;
   } catch {
     return false;
   }
 }
 
+function isSafeCookieMutation(req) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  const xrw = req.headers?.['x-requested-with'];
+  if (typeof xrw === 'string' && xrw.trim().length > 0) return true;
+  return isSameOriginRequest(req);
+}
+
 function extractBearerToken(req) {
   const header = req.headers.authorization;
   if (typeof header !== 'string' || !header.startsWith('Bearer ')) return null;
-  return header.slice(7).trim();
+  const token = header.slice(7).trim();
+  return token || null;
+}
+
+function extractAuthContext(req) {
+  const bearer = extractBearerToken(req);
+  if (bearer) return { token: bearer, source: 'bearer' };
+  const cookieToken = parseCookies(req)[SESSION_COOKIE_NAME];
+  if (cookieToken) return { token: cookieToken, source: 'cookie' };
+  return null;
 }
 
 function requireAuth(req, res, next) {
-  const token = extractBearerToken(req);
-  if (!token || !verifySessionToken(token)) {
+  const auth = extractAuthContext(req);
+  if (!auth) {
     return res.status(401).json({ error: 'Authentication required.' });
   }
+  if (auth.source === 'cookie' && !isSafeCookieMutation(req)) {
+    return res.status(403).json({ error: 'Cross-origin request blocked.' });
+  }
+  const shouldTouch = !PASSIVE_AUTH_PATHS.has(req.path);
+  const verified = verifySessionToken(auth.token, { touch: shouldTouch });
+  if (!verified) {
+    if (auth.source === 'cookie') {
+      clearSessionCookie(req, res);
+    }
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+  req.authSession = verified;
+  req.authSource = auth.source;
   return next();
 }
 
@@ -446,12 +609,15 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/auth/status', (req, res) => {
-  const token = extractBearerToken(req);
-  const authenticated = Boolean(token && verifySessionToken(token));
+  const auth = extractAuthContext(req);
+  const verified = auth ? verifySessionToken(auth.token, { touch: false }) : null;
+  if (auth && auth.source === 'cookie' && !verified) {
+    clearSessionCookie(req, res);
+  }
   res.json({
     requiresAuth: true,
     requiresSetup: !hasAnyAdminCredential(),
-    authenticated,
+    authenticated: Boolean(verified),
   });
 });
 
@@ -463,14 +629,20 @@ app.post('/api/auth/setup', (req, res) => {
   if (typeof password !== 'string' || password.length < 8) {
     return res.status(400).json({ error: 'Admin password must be at least 8 characters.' });
   }
-  claimedPasswordRecord = hashPasswordScrypt(password);
   try {
-    fs.writeFileSync(AUTH_HASH_FILE, claimedPasswordRecord, { mode: 0o600 });
+    const envUpdates = {};
+    if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) {
+      sessionSecret = crypto.randomBytes(32).toString('hex');
+      envUpdates.SESSION_SECRET = sessionSecret;
+    }
+    saveAdminPasswordHash(password, envUpdates);
   } catch (err) {
     console.error('Failed to persist admin hash:', err.message);
+    return res.status(500).json({ error: 'Failed to store admin password securely.' });
   }
   const token = signSessionToken();
-  return res.json({ token, expiresIn: 86400 });
+  setSessionCookie(req, res, token);
+  return res.json({ token, expiresIn: SESSION_TTL_SEC });
 });
 
 app.post('/api/auth/login', (req, res) => {
@@ -482,7 +654,24 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(401).json({ error: 'Invalid admin password.' });
   }
   const token = signSessionToken();
-  return res.json({ token, expiresIn: 86400 });
+  setSessionCookie(req, res, token);
+  return res.json({ token, expiresIn: SESSION_TTL_SEC });
+});
+
+app.post('/api/auth/touch', requireAuth, (_req, res) => {
+  return res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const auth = extractAuthContext(req);
+  if (auth?.source === 'cookie' && !isSafeCookieMutation(req)) {
+    return res.status(403).json({ error: 'Cross-origin request blocked.' });
+  }
+  if (auth) {
+    revokeSessionToken(auth.token);
+  }
+  clearSessionCookie(req, res);
+  return res.json({ ok: true });
 });
 
 async function startCloudflareTunnelContainer(token) {
@@ -645,26 +834,15 @@ app.post('/api/setup/complete', async (req, res) => {
       cleanTunnelToken = extractCloudflareTunnelToken(cloudflareToken);
     }
 
-    // Persist credentials & configuration to .env (and ensure SESSION_SECRET persists)
+    // Store scrypt password hash in .admin-hash (0o600) and clear ADMIN_PASSWORD= in .env
     const envUpdates = {
-      ADMIN_PASSWORD: password,
       APPS_BASE_DIR: safeAppsDir,
     };
     if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) {
       sessionSecret = crypto.randomBytes(32).toString('hex');
       envUpdates.SESSION_SECRET = sessionSecret;
     }
-    persistEnvUpdates(envUpdates);
-
-    // Clear any legacy fallback claim hash once .env password is set
-    if (fs.existsSync(AUTH_HASH_FILE)) {
-      try {
-        fs.unlinkSync(AUTH_HASH_FILE);
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
-    claimedPasswordRecord = null;
+    saveAdminPasswordHash(password, envUpdates);
 
     // Apply APPS_BASE_DIR live without requiring restart
     APPS_BASE_DIR = path.resolve(safeAppsDir);
@@ -718,10 +896,11 @@ app.post('/api/setup/complete', async (req, res) => {
     }
 
     const token = signSessionToken();
+    setSessionCookie(req, res, token);
     return res.json({
       ok: true,
       token,
-      expiresIn: 86400,
+      expiresIn: SESSION_TTL_SEC,
       hostname: os.hostname(),
       hostnameApplied,
       appsBaseDir: APPS_BASE_DIR,
@@ -823,8 +1002,13 @@ app.get('/api/apps', requireAuth, async (req, res) => {
     const reqHost = (req.headers.host || 'localhost').split(':')[0];
     const overrides = getAppOverrides();
 
+    const visibleContainers = containers.filter((c) => {
+      const rawName = (c.Names?.[0] || '').replace(/^\//, '').toLowerCase();
+      return rawName !== TUNNEL_CONTAINER_NAME.toLowerCase() && rawName !== 'aethernos-cloudflared';
+    });
+
     const detailed = await Promise.all(
-      containers.map(async (c) => {
+      visibleContainers.map(async (c) => {
         const containerObj = docker.getContainer(c.Id);
         const inspect = await containerObj.inspect();
         const rawName = (c.Names?.[0] || c.Id.slice(0, 12)).replace(/^\//, '');
@@ -2396,6 +2580,7 @@ app.get('/api/settings', requireAuth, async (_req, res) => {
         timezone,
         port: PORT,
         accentKey: settings.accentKey,
+        uiStyle: VALID_UI_STYLES.includes(settings.uiStyle) ? settings.uiStyle : 'liquid-glass',
         timezones,
       },
       security: {
@@ -2420,7 +2605,7 @@ app.get('/api/settings', requireAuth, async (_req, res) => {
 
 app.post('/api/settings/general', requireAuth, async (req, res) => {
   try {
-    const { hostname, timezone, port, accentKey } = req.body || {};
+    const { hostname, timezone, port, accentKey, uiStyle } = req.body || {};
     let requiresRestart = false;
 
     if (typeof hostname === 'string' && hostname.trim() && hostname.trim() !== os.hostname()) {
@@ -2446,8 +2631,15 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
       requiresRestart = true;
     }
 
+    const styleUpdates = {};
     if (typeof accentKey === 'string' && ['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)) {
-      updateSettings({ accentKey });
+      styleUpdates.accentKey = accentKey;
+    }
+    if (typeof uiStyle === 'string' && VALID_UI_STYLES.includes(uiStyle)) {
+      styleUpdates.uiStyle = uiStyle;
+    }
+    if (Object.keys(styleUpdates).length > 0) {
+      updateSettings(styleUpdates);
     }
 
     return res.json({
@@ -2462,12 +2654,25 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
 });
 
 app.post('/api/settings/appearance', requireAuth, (req, res) => {
-  const { accentKey } = req.body || {};
-  if (!['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)) {
-    return res.status(400).json({ error: 'Invalid accent preset.' });
+  const { accentKey, uiStyle } = req.body || {};
+  const updates = {};
+  if (accentKey !== undefined) {
+    if (!['lavender', 'sage', 'ocean', 'terracotta'].includes(accentKey)) {
+      return res.status(400).json({ error: 'Invalid accent preset.' });
+    }
+    updates.accentKey = accentKey;
   }
-  const next = updateSettings({ accentKey });
-  return res.json({ ok: true, accentKey: next.accentKey });
+  if (uiStyle !== undefined) {
+    if (!VALID_UI_STYLES.includes(uiStyle)) {
+      return res.status(400).json({ error: 'Invalid UI style preset.' });
+    }
+    updates.uiStyle = uiStyle;
+  }
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ error: 'No appearance settings provided.' });
+  }
+  const next = updateSettings(updates);
+  return res.json({ ok: true, accentKey: next.accentKey, uiStyle: next.uiStyle });
 });
 
 app.post('/api/settings/password', requireAuth, (req, res) => {
@@ -2482,19 +2687,10 @@ app.post('/api/settings/password', requireAuth, (req, res) => {
 
     const nextSecret = crypto.randomBytes(32).toString('hex');
     sessionSecret = nextSecret;
-    persistEnvUpdates({
-      ADMIN_PASSWORD: newPassword,
-      SESSION_SECRET: nextSecret,
-    });
-    if (fs.existsSync(AUTH_HASH_FILE)) {
-      try {
-        fs.unlinkSync(AUTH_HASH_FILE);
-      } catch {
-        // Ignore
-      }
-    }
-    claimedPasswordRecord = null;
+    activeSessions.clear();
+    saveAdminPasswordHash(newPassword, { SESSION_SECRET: nextSecret });
     const freshToken = signSessionToken();
+    setSessionCookie(req, res, freshToken);
 
     return res.json({
       ok: true,
@@ -2767,12 +2963,15 @@ server.on('upgrade', (request, socket, head) => {
     socket.destroy();
     return;
   }
+  const cookieToken = parseCookies(request)[SESSION_COOKIE_NAME] || '';
+  const hasOrigin = typeof request.headers?.origin === 'string' && request.headers.origin.length > 0;
+  const cookieOriginAllowed = !hasOrigin || isSameOriginRequest(request);
   wss.handleUpgrade(request, socket, head, (ws) => {
-    wss.emit('connection', ws);
+    wss.emit('connection', ws, cookieOriginAllowed ? cookieToken : '');
   });
 });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, cookieToken = '') => {
   let authenticated = false;
   let termHandle = null;
   let isPty = false;
@@ -2808,7 +3007,9 @@ wss.on('connection', (ws) => {
     }
 
     if (!authenticated) {
-      if (msg?.type !== 'auth' || !verifySessionToken(msg.token)) {
+      const candidateToken =
+        typeof msg?.token === 'string' && msg.token.trim() ? msg.token.trim() : cookieToken;
+      if (msg?.type !== 'auth' || !verifySessionToken(candidateToken, { touch: true })) {
         ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized terminal session.' }));
         ws.close();
         return;

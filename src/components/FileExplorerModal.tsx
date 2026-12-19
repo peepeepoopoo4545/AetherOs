@@ -262,11 +262,11 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="files-explorer-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-3 sm:p-5"
     >
-      <div className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] shadow-2xl">
+      <div className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet ">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--md-outline-variant)] px-5 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.14] px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div
               className="flex h-10 w-10 items-center justify-center rounded-2xl"
@@ -296,7 +296,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
             <div
               role="group"
               aria-label="Files view mode"
-              className="flex items-center gap-1 rounded-full border border-[var(--md-outline-variant)] bg-[#121318] p-1"
+              className="flex items-center gap-1 rounded-full border border-white/[0.14] bg-black/30 p-1"
             >
               <button
                 type="button"
@@ -345,7 +345,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
               type="button"
               onClick={onClose}
               aria-label="Close Files & Drives"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282A30] text-[var(--md-on-surface-variant)] hover:bg-[#33353C] hover:text-[var(--md-on-surface)]"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.11] text-[var(--md-on-surface-variant)] hover:bg-white/[0.19] hover:text-[var(--md-on-surface)]"
             >
               <X size={18} />
             </button>
@@ -355,7 +355,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
         {/* Main Split Layout */}
         <div className="flex flex-1 overflow-hidden flex-col md:flex-row">
           {/* Left Sidebar: Mounted Pools & Quick Locations */}
-          <aside className="max-h-48 w-full shrink-0 overflow-y-auto border-b border-[var(--md-outline-variant)] bg-[#1A1B20] p-4 md:max-h-none md:w-68 md:border-b-0 md:border-r">
+          <aside className="max-h-48 w-full shrink-0 overflow-y-auto border-b border-white/[0.14] bg-white/[0.055] p-4 md:max-h-none md:w-68 md:border-b-0 md:border-r">
             <div className="flex items-center justify-between px-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--md-on-surface-variant)]">
                 Mounted Drives
@@ -364,7 +364,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                 type="button"
                 onClick={loadDrives}
                 aria-label="Refresh mounted drives"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)]"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]"
               >
                 <RefreshCw size={12} />
               </button>
@@ -393,22 +393,22 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                           }
                         : undefined
                     }
-                    className={`w-full rounded-2xl border border-[var(--md-outline-variant)] p-3 text-left transition-colors ${
-                      isSelected ? '' : 'bg-[#121318] hover:bg-[#282A30]'
+                    className={`w-full rounded-2xl border border-white/[0.14] p-3 text-left transition-colors ${
+                      isSelected ? '' : 'bg-black/30 hover:bg-white/[0.14]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-mono text-xs font-semibold text-[var(--md-on-surface)]">
                         {drive.mount}
                       </span>
-                      <span className="rounded-full bg-[#282A30] px-2 py-0.5 font-mono text-[10px] text-[var(--md-on-surface-variant)]">
+                      <span className="rounded-full bg-white/[0.11] px-2 py-0.5 font-mono text-[10px] text-[var(--md-on-surface-variant)]">
                         {drive.type}
                       </span>
                     </div>
                     <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
                       {drive.fs}
                     </p>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#282A30]">
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.11]">
                       <div
                         className="h-full rounded-full"
                         style={{
@@ -440,7 +440,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       }
                     : undefined
                 }
-                className="flex w-full items-center gap-2.5 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3 text-left transition-colors hover:bg-[#282A30]"
+                className="flex w-full items-center gap-2.5 rounded-2xl border border-white/[0.14] bg-black/30 p-3 text-left transition-colors hover:bg-white/[0.14]"
               >
                 <Folder size={15} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
                 <div className="min-w-0">
@@ -456,14 +456,14 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
           </aside>
 
           {/* Right Main Pane */}
-          <div className="flex flex-1 flex-col overflow-hidden bg-[#121318]">
+          <div className="flex flex-1 flex-col overflow-hidden bg-black/30">
             {errorMsg && (
               <div className="border-b border-[#FFB4AB]/30 bg-[#3A2326] px-5 py-2.5 text-xs text-[#FFDAD6]">
                 {errorMsg}
               </div>
             )}
             {statusMsg && !errorMsg && (
-              <div className="flex items-center justify-between border-b border-[var(--md-outline-variant)] bg-[#1A1B20] px-5 py-2 text-xs text-[#C2F1CB]">
+              <div className="flex items-center justify-between border-b border-white/[0.14] bg-white/[0.055] px-5 py-2 text-xs text-[#C2F1CB]">
                 <span>{statusMsg}</span>
                 <button
                   type="button"
@@ -478,7 +478,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
             {activeTab === 'files' ? (
               <>
                 {/* Breadcrumb & File Action Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--md-outline-variant)] bg-[#1A1B20] px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.14] bg-white/[0.055] px-5 py-3">
                   {/* Breadcrumbs */}
                   <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
                     {listing.parentPath && (
@@ -486,7 +486,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         type="button"
                         onClick={() => loadDirectory(listing.parentPath!)}
                         aria-label="Go to parent directory"
-                        className="mr-1 flex h-8 w-8 items-center justify-center rounded-full bg-[#282A30] text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                        className="mr-1 flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.11] text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                       >
                         <ArrowUp size={14} />
                       </button>
@@ -506,8 +506,8 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                           onClick={() => loadDirectory(crumb.path)}
                           className={`rounded-full px-2.5 py-1 font-mono text-xs transition-colors ${
                             idx === breadcrumbs.length - 1
-                              ? 'bg-[#282A30] font-semibold text-[var(--md-on-surface)]'
-                              : 'text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)]'
+                              ? 'bg-white/[0.11] font-semibold text-[var(--md-on-surface)]'
+                              : 'text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]'
                           }`}
                         >
                           {crumb.label}
@@ -522,7 +522,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       type="button"
                       disabled={isCriticalSystemPath(listing.currentPath)}
                       onClick={() => setSmbTargetFolder(listing.currentPath)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] disabled:opacity-40 whitespace-nowrap"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-40 whitespace-nowrap"
                     >
                       <Network size={13} aria-hidden="true" />
                       <span>Network Share (SMB)</span>
@@ -534,7 +534,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         setCreatingFolder((prev) => !prev);
                         setNewFolderName('');
                       }}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] whitespace-nowrap"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] whitespace-nowrap"
                     >
                       <FolderPlus size={13} aria-hidden="true" />
                       <span>New Folder</span>
@@ -564,7 +564,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                     <div
                       role="group"
                       aria-label="File view layout"
-                      className="flex items-center gap-0.5 rounded-full border border-[var(--md-outline-variant)] bg-[#121318] p-0.5"
+                      className="flex items-center gap-0.5 rounded-full border border-white/[0.14] bg-black/30 p-0.5"
                     >
                       <button
                         type="button"
@@ -573,7 +573,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         aria-pressed={viewMode === 'list'}
                         className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                           viewMode === 'list'
-                            ? 'bg-[#282A30] text-[var(--md-on-surface)]'
+                            ? 'bg-white/[0.11] text-[var(--md-on-surface)]'
                             : 'text-[var(--md-on-surface-variant)]'
                         }`}
                       >
@@ -586,7 +586,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         aria-pressed={viewMode === 'grid'}
                         className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                           viewMode === 'grid'
-                            ? 'bg-[#282A30] text-[var(--md-on-surface)]'
+                            ? 'bg-white/[0.11] text-[var(--md-on-surface)]'
                             : 'text-[var(--md-on-surface-variant)]'
                         }`}
                       >
@@ -600,7 +600,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                 {creatingFolder && (
                   <form
                     onSubmit={handleCreateFolder}
-                    className="flex items-center gap-2 border-b border-[var(--md-outline-variant)] bg-[#1E1F25] px-5 py-2.5"
+                    className="flex items-center gap-2 border-b border-white/[0.14] bg-white/[0.065] px-5 py-2.5"
                   >
                     <FolderPlus size={15} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
                     <input
@@ -610,7 +610,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       placeholder="Folder name (e.g., backups)"
                       aria-label="New folder name"
                       autoFocus
-                      className="h-8 flex-1 rounded-full border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
+                      className="h-8 flex-1 rounded-full border border-white/[0.14] bg-black/30 px-3.5 text-xs text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -625,7 +625,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                     <button
                       type="button"
                       onClick={() => setCreatingFolder(false)}
-                      className="h-8 rounded-full bg-[#282A30] px-3 text-xs text-[var(--md-on-surface-variant)]"
+                      className="h-8 rounded-full bg-white/[0.11] px-3 text-xs text-[var(--md-on-surface-variant)]"
                     >
                       Cancel
                     </button>
@@ -639,12 +639,12 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       {[0, 1, 2, 3].map((i) => (
                         <div
                           key={i}
-                          className="h-11 animate-pulse rounded-2xl bg-[#1E1F25]"
+                          className="h-11 animate-pulse rounded-2xl bg-white/[0.065]"
                         />
                       ))}
                     </div>
                   ) : listing.entries.length === 0 ? (
-                    <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-10 text-center">
+                    <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-10 text-center">
                       <p className="text-sm font-medium text-[var(--md-on-surface)]">
                         This directory is empty
                       </p>
@@ -653,9 +653,9 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       </p>
                     </div>
                   ) : viewMode === 'list' ? (
-                    <div className="overflow-x-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#1E1F25]">
+                    <div className="overflow-x-auto rounded-2xl border border-white/[0.14] bg-white/[0.065]">
                       <table className="w-full text-left text-xs">
-                        <thead className="border-b border-[var(--md-outline-variant)] bg-[#1A1B20] text-[var(--md-on-surface-variant)]">
+                        <thead className="border-b border-white/[0.14] bg-white/[0.055] text-[var(--md-on-surface-variant)]">
                           <tr>
                             <th className="px-4 py-3 font-medium">Name</th>
                             <th className="hidden sm:table-cell px-4 py-3 font-medium">Permissions</th>
@@ -672,7 +672,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                             return (
                               <tr
                                 key={entry.path}
-                                className="transition-colors hover:bg-[#282A30]/70"
+                                className="transition-colors hover:bg-white/[0.14]/70"
                               >
                                 <td className="px-4 py-2.5">
                                   {isRenaming ? (
@@ -687,7 +687,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                           if (e.key === 'Enter') handleRenameSubmit(entry);
                                           if (e.key === 'Escape') setRenamingPath(null);
                                         }}
-                                        className="h-7 w-44 rounded-full border border-[var(--md-primary)] bg-[#121318] px-3 text-xs text-[var(--md-on-surface)] focus:outline-none"
+                                        className="h-7 w-44 rounded-full border border-[var(--md-primary)] bg-black/30 px-3 text-xs text-[var(--md-on-surface)] focus:outline-none"
                                       />
                                       <button
                                         type="button"
@@ -701,7 +701,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                         type="button"
                                         onClick={() => setRenamingPath(null)}
                                         aria-label="Cancel rename"
-                                        className="flex h-7 w-7 items-center justify-center rounded-full bg-[#282A30] text-[var(--md-on-surface-variant)]"
+                                        className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.11] text-[var(--md-on-surface-variant)]"
                                       >
                                         <X size={12} />
                                       </button>
@@ -735,7 +735,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                       {entry.protected && (
                                         <span
                                           title="Protected OS system path"
-                                          className="inline-flex items-center gap-1 rounded-full bg-[#282A30] px-2 py-0.5 text-[10px] text-[var(--md-on-surface-variant)]"
+                                          className="inline-flex items-center gap-1 rounded-full bg-white/[0.11] px-2 py-0.5 text-[10px] text-[var(--md-on-surface-variant)]"
                                         >
                                           <Shield size={10} />
                                           <span>System</span>
@@ -766,7 +766,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                       <button
                                         type="button"
                                         onClick={() => setConfirmDeletePath(null)}
-                                        className="rounded-full bg-[#282A30] px-2.5 py-1 text-[11px] text-[var(--md-on-surface-variant)]"
+                                        className="rounded-full bg-white/[0.11] px-2.5 py-1 text-[11px] text-[var(--md-on-surface-variant)]"
                                       >
                                         Cancel
                                       </button>
@@ -780,7 +780,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                           onClick={() => setSmbTargetFolder(entry.path)}
                                           aria-label={`Share ${entry.name} over SMB`}
                                           title="Network Share (SMB)"
-                                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#33353C] hover:text-[var(--md-on-surface)] disabled:opacity-30"
+                                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.19] hover:text-[var(--md-on-surface)] disabled:opacity-30"
                                         >
                                           <Network size={13} />
                                         </button>
@@ -789,7 +789,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                           type="button"
                                           onClick={() => downloadFile(entry.path, entry.name)}
                                           aria-label={`Download ${entry.name}`}
-                                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#33353C] hover:text-[var(--md-on-surface)]"
+                                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.19] hover:text-[var(--md-on-surface)]"
                                         >
                                           <Download size={13} />
                                         </button>
@@ -803,7 +803,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                           setConfirmDeletePath(null);
                                         }}
                                         aria-label={`Rename ${entry.name}`}
-                                        className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#33353C] hover:text-[var(--md-on-surface)] disabled:opacity-30"
+                                        className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.19] hover:text-[var(--md-on-surface)] disabled:opacity-30"
                                       >
                                         <Edit3 size={13} />
                                       </button>
@@ -830,7 +830,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       {listing.entries.map((entry) => (
                         <div
                           key={entry.path}
-                          className="flex flex-col justify-between rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-3.5 transition-colors hover:bg-[#282A30]"
+                          className="flex flex-col justify-between rounded-3xl border border-white/[0.14] bg-white/[0.065] p-3.5 transition-colors hover:bg-white/[0.14]"
                         >
                           <button
                             type="button"
@@ -858,13 +858,13 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                             </span>
                           </button>
 
-                          <div className="mt-3 flex items-center justify-end gap-1 border-t border-[var(--md-outline-variant)] pt-2">
+                          <div className="mt-3 flex items-center justify-end gap-1 border-t border-white/[0.14] pt-2">
                             {!entry.isDirectory && (
                               <button
                                 type="button"
                                 onClick={() => downloadFile(entry.path, entry.name)}
                                 aria-label={`Download ${entry.name}`}
-                                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#33353C]"
+                                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.19]"
                               >
                                 <Download size={12} />
                               </button>
@@ -900,7 +900,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                   <button
                     type="button"
                     onClick={loadDrives}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#282A30] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                   >
                     <RefreshCw size={12} />
                     <span>Rescan Disks</span>
@@ -913,12 +913,12 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       {[0, 1, 2].map((idx) => (
                         <div
                           key={idx}
-                          className="h-20 animate-pulse rounded-3xl bg-[#1E1F25]"
+                          className="h-20 animate-pulse rounded-3xl bg-white/[0.065]"
                         />
                       ))}
                     </div>
                   ) : drives.blockDevices.length === 0 ? (
-                    <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-8 text-center">
+                    <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-8 text-center">
                       <p className="text-sm font-medium text-[var(--md-on-surface)]">
                         No physical block devices reported
                       </p>
@@ -942,14 +942,14 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       return (
                         <div
                           key={dev.path || dev.name}
-                          className="flex flex-col gap-3 rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-4 sm:flex-row sm:items-center sm:justify-between"
+                          className="flex flex-col gap-3 rounded-3xl border border-white/[0.14] bg-white/[0.065] p-4 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-sm font-semibold text-[var(--md-on-surface)]">
                                 {dev.path}
                               </span>
-                              <span className="rounded-full bg-[#282A30] px-2.5 py-0.5 font-mono text-[11px] text-[var(--md-on-surface-variant)]">
+                              <span className="rounded-full bg-white/[0.11] px-2.5 py-0.5 font-mono text-[11px] text-[var(--md-on-surface-variant)]">
                                 {dev.type}
                               </span>
                               {dev.fstype && (
@@ -986,17 +986,17 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
 
                           <div className="flex items-center gap-2 shrink-0">
                             {isDiskContainer ? (
-                              <span className="rounded-full bg-[#282A30] px-3 py-1.5 text-[11px] text-[var(--md-on-surface-variant)]">
+                              <span className="rounded-full bg-white/[0.11] px-3 py-1.5 text-[11px] text-[var(--md-on-surface-variant)]">
                                 Parent Disk
                               </span>
                             ) : isSwap ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
                                 <Lock size={12} />
                                 <span>Swap Space</span>
                               </span>
                             ) : dev.mountpoint ? (
                               isProtected || !hasAbsoluteMount ? (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
                                   <Lock size={12} />
                                   <span>System Mount</span>
                                 </span>
@@ -1023,7 +1023,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                 }
                                 aria-label={`Mount label for ${dev.path}`}
                                 placeholder="mount-label"
-                                className="h-9 w-32 rounded-full border border-[var(--md-outline-variant)] bg-[#121318] px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                                className="h-9 w-32 rounded-full border border-white/[0.14] bg-black/30 px-3 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                               />
                               <button
                                 type="button"

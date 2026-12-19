@@ -310,11 +310,11 @@ export function AppStoreModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="app-store-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-3 sm:p-5"
     >
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet ">
         {/* Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--md-outline-variant)] px-5 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.14] px-5 py-4 sm:px-6">
           <div>
             <h2
               id="app-store-title"
@@ -338,7 +338,7 @@ export function AppStoreModal({
             <div
               role="group"
               aria-label="App Store source"
-              className="flex items-center gap-1 rounded-full border border-[var(--md-outline-variant)] bg-[#121318] p-1"
+              className="flex items-center gap-1 rounded-full border border-white/[0.14] bg-black/30 p-1"
             >
               <button
                 type="button"
@@ -409,7 +409,7 @@ export function AppStoreModal({
               type="button"
               onClick={onClose}
               aria-label="Close App Store"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282A30] text-[var(--md-on-surface-variant)] transition-colors hover:bg-[#33353C] hover:text-[var(--md-on-surface)]"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.11] text-[var(--md-on-surface-variant)] transition-colors hover:bg-white/[0.19] hover:text-[var(--md-on-surface)]"
             >
               <X size={18} aria-hidden="true" />
             </button>
@@ -418,7 +418,7 @@ export function AppStoreModal({
 
         {/* Search + Filter Strip */}
         {storeMode === 'curated' ? (
-          <div className="flex flex-col gap-3 border-b border-[var(--md-outline-variant)] px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex flex-col gap-3 border-b border-white/[0.14] px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="flex flex-wrap items-center gap-1.5">
               {CATEGORIES.map((cat) => {
                 const active = category === cat;
@@ -438,7 +438,7 @@ export function AppStoreModal({
                     className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? ''
-                        : 'text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)]'
+                        : 'text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]'
                     }`}
                   >
                     {cat}
@@ -459,12 +459,12 @@ export function AppStoreModal({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search curated catalog..."
                 aria-label="Search App Store catalog"
-                className="h-9 w-full rounded-full border border-[var(--md-outline-variant)] bg-[#121318] pl-9 pr-4 text-xs text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
+                className="h-9 w-full rounded-full border border-white/[0.14] bg-black/30 pl-9 pr-4 text-xs text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
           </div>
         ) : storeMode === 'hub' ? (
-          <div className="space-y-2.5 border-b border-[var(--md-outline-variant)] px-5 py-3 sm:px-6">
+          <div className="space-y-2.5 border-b border-white/[0.14] px-5 py-3 sm:px-6">
             <form
               onSubmit={handleHubSearchSubmit}
               className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
@@ -481,7 +481,7 @@ export function AppStoreModal({
                   onChange={(e) => setHubQuery(e.target.value)}
                   placeholder="Search Docker Hub (e.g., linuxserver, ollama, postgres, uptime-kuma)..."
                   aria-label="Search Docker Hub images"
-                  className="h-10 w-full rounded-full border border-[var(--md-outline-variant)] bg-[#121318] pl-10 pr-4 text-xs text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="h-10 w-full rounded-full border border-white/[0.14] bg-black/30 pl-10 pr-4 text-xs text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
               <button
@@ -520,7 +520,7 @@ export function AppStoreModal({
                     className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
                       isActivePreset
                         ? ''
-                        : 'bg-[#282A30] text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]'
+                        : 'bg-white/[0.11] text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]'
                     }`}
                   >
                     {preset}
@@ -550,7 +550,7 @@ export function AppStoreModal({
                   required
                   value={customAppName}
                   onChange={(e) => setCustomAppName(e.target.value)}
-                  className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
               <div>
@@ -562,7 +562,7 @@ export function AppStoreModal({
                   required
                   value={customAppSlug}
                   onChange={(e) => setCustomAppSlug(e.target.value)}
-                  className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
               <div>
@@ -575,12 +575,12 @@ export function AppStoreModal({
                   max={65535}
                   value={customWebPort}
                   onChange={(e) => setCustomWebPort(Number(e.target.value))}
-                  className="h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 font-mono text-xs text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="flex items-center justify-between rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-4 py-3">
+            <div className="flex items-center justify-between rounded-2xl border border-white/[0.14] bg-black/30 px-4 py-3">
               <div>
                 <span className="text-xs font-semibold text-[var(--md-on-surface)]">
                   Inject Host GPU Passthrough
@@ -596,7 +596,7 @@ export function AppStoreModal({
                 onClick={() => setCustomGpuEnabled((v) => !v)}
                 style={customGpuEnabled ? { backgroundColor: 'var(--md-primary)' } : undefined}
                 className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
-                  customGpuEnabled ? '' : 'border border-[var(--md-outline-variant)] bg-[#282A30]'
+                  customGpuEnabled ? '' : 'border border-white/[0.14] bg-white/[0.11]'
                 }`}
               >
                 <span
@@ -621,7 +621,7 @@ export function AppStoreModal({
                 onChange={(e) => setCustomRawYaml(e.target.value)}
                 spellCheck={false}
                 rows={14}
-                className="min-h-[260px] w-full flex-1 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-4 font-mono text-xs leading-relaxed text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                className="min-h-[260px] w-full flex-1 rounded-2xl border border-white/[0.14] bg-black/30 p-4 font-mono text-xs leading-relaxed text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
 
@@ -629,7 +629,7 @@ export function AppStoreModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-9 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
               >
                 Cancel
               </button>
@@ -656,12 +656,12 @@ export function AppStoreModal({
                 {[0, 1, 2, 3].map((idx) => (
                   <div
                     key={idx}
-                    className="h-44 animate-pulse rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318]"
+                    className="h-44 animate-pulse rounded-3xl border border-white/[0.14] bg-black/30"
                   />
                 ))}
               </div>
             ) : activeList.length === 0 ? (
-              <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#121318] p-8 text-center">
+              <div className="rounded-3xl border border-white/[0.14] bg-black/30 p-8 text-center">
                 <p className="text-sm text-[var(--md-on-surface)]">No apps match your search.</p>
               </div>
             ) : (
@@ -683,8 +683,8 @@ export function AppStoreModal({
                       }
                       className={`flex flex-col justify-between rounded-3xl border p-4 transition-colors ${
                         isSelected
-                          ? 'bg-[#282A30]'
-                          : 'border-[var(--md-outline-variant)] bg-[#121318] hover:bg-[#1A1B20]'
+                          ? 'bg-white/[0.11]'
+                          : 'border-white/[0.14] bg-black/30 hover:bg-white/[0.055]'
                       }`}
                     >
                       <div>
@@ -744,7 +744,7 @@ export function AppStoreModal({
                         </p>
                       </div>
 
-                      <div className="mt-3.5 space-y-3 border-t border-[var(--md-outline-variant)] pt-3">
+                      <div className="mt-3.5 space-y-3 border-t border-white/[0.14] pt-3">
                         {/* Per-App Enable GPU Acceleration Switch */}
                         <div className="flex items-center justify-between gap-2">
                           <label
@@ -775,7 +775,7 @@ export function AppStoreModal({
                             className={`relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
                               gpuOn
                                 ? ''
-                                : 'border border-[var(--md-outline-variant)] bg-[#282A30]'
+                                : 'border border-white/[0.14] bg-white/[0.11]'
                             }`}
                           >
                             <span
@@ -793,7 +793,7 @@ export function AppStoreModal({
                           <button
                             type="button"
                             onClick={() => setSelectedSlug(tpl.slug)}
-                            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#282A30] px-3 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C] whitespace-nowrap"
+                            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-white/[0.11] px-3 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] whitespace-nowrap"
                           >
                             <Code2 size={13} aria-hidden="true" />
                             <span>Compose YAML</span>
@@ -829,7 +829,7 @@ export function AppStoreModal({
 
           {/* Right: Selected App Compose & GPU Inspector */}
           {selectedTemplate && (
-            <div className="flex flex-col border-t border-[var(--md-outline-variant)] bg-[#1A1B20] p-5 sm:p-6 lg:col-span-5 lg:border-l lg:border-t-0">
+            <div className="flex flex-col border-t border-white/[0.14] bg-white/[0.055] p-5 sm:p-6 lg:col-span-5 lg:border-l lg:border-t-0">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <AppIcon
@@ -848,7 +848,7 @@ export function AppStoreModal({
                 </div>
               </div>
 
-              <div className="mt-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3.5 text-xs text-[var(--md-on-surface-variant)]">
+              <div className="mt-3 rounded-2xl border border-white/[0.14] bg-black/30 p-3.5 text-xs text-[var(--md-on-surface-variant)]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-medium text-[var(--md-on-surface)]">
                     <Cpu size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
@@ -897,7 +897,7 @@ export function AppStoreModal({
                   }
                   spellCheck={false}
                   rows={16}
-                  className="min-h-[320px] w-full flex-1 rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="min-h-[320px] w-full flex-1 rounded-2xl border border-white/[0.14] bg-black/30 p-3.5 font-mono text-[11px] leading-relaxed text-[var(--md-on-surface)] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
 
@@ -905,7 +905,7 @@ export function AppStoreModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-9 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                  className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                 >
                   Cancel
                 </button>

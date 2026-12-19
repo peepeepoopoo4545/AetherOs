@@ -67,9 +67,9 @@ export function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-4"
     >
-      <div className="w-full max-w-md rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-6 shadow-2xl">
+      <div className="w-full max-w-md rounded-3xl liquid-glass-sheet p-6 ">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
@@ -90,10 +90,10 @@ export function AuthModal({
               </h2>
               <p className="text-xs text-[var(--md-on-surface-variant)]">
                 {isMockMode
-                  ? 'Preview Mode active (Live mode enforces ADMIN_PASSWORD)'
+                  ? 'Preview Mode active (Live mode enforces admin sign-in)'
                   : requiresSetup
                     ? 'Set the initial admin password for this node'
-                    : 'Protected by ADMIN_PASSWORD Bearer authentication'}
+                    : 'Protected by hashed admin password & session cookie'}
               </p>
             </div>
           </div>
@@ -103,7 +103,7 @@ export function AuthModal({
               type="button"
               onClick={onClose}
               aria-label="Close authentication modal"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-[#282A30] hover:text-[var(--md-on-surface)]"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]"
             >
               <X size={16} />
             </button>
@@ -145,7 +145,7 @@ export function AuthModal({
                 onChange={(e) => setPassword(e.target.value)}
                 autoFocus
                 placeholder="Enter admin password"
-                className="mt-1.5 h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-sm text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
+                className="mt-1.5 h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 text-sm text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
 
@@ -163,7 +163,7 @@ export function AuthModal({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
-                  className="mt-1.5 h-10 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] px-3.5 text-sm text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-2xl border border-white/[0.14] bg-black/30 px-3.5 text-sm text-[var(--md-on-surface)] placeholder:text-[#8E9099] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
             )}
@@ -175,7 +175,7 @@ export function AuthModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-9 rounded-full bg-[#282A30] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-[#33353C]"
+                  className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
                 >
                   Cancel
                 </button>

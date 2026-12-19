@@ -282,14 +282,14 @@ export function TerminalModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 p-2 backdrop-blur-md sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Interactive Web Terminal"
     >
-      <div className="flex h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-[var(--md-outline-variant)] bg-[#1A1B20] shadow-2xl">
+      <div className="flex h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet ">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--md-outline-variant)] bg-[#1E1F25] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.14] bg-white/[0.065] px-5 py-3.5">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]">
               {mode === 'container' ? (
@@ -311,7 +311,7 @@ export function TerminalModal({
                       ? 'bg-[#21422C] text-[#A6D5B0]'
                       : connState === 'error'
                         ? 'bg-[#4D2D31] text-[#FFDAD6]'
-                        : 'bg-[#282A30] text-[#C4C6D0]'
+                        : 'bg-white/[0.11] text-[#C4C6D0]'
                   }`}
                 >
                   {connState === 'connected'
@@ -331,7 +331,7 @@ export function TerminalModal({
             <button
               type="button"
               onClick={() => setReconnectSeed((s) => s + 1)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#282A30] px-3.5 py-2 text-xs font-medium text-[#E4E2E6] transition hover:bg-[#33353C]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 py-2 text-xs font-medium text-[#E4E2E6] transition hover:bg-white/[0.19]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reconnect
@@ -340,7 +340,7 @@ export function TerminalModal({
               type="button"
               onClick={onClose}
               aria-label="Close terminal"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282A30] text-[#C4C6D0] transition hover:bg-[#33353C] hover:text-[#E4E2E6]"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.11] text-[#C4C6D0] transition hover:bg-white/[0.19] hover:text-[#E4E2E6]"
             >
               <X className="h-4 w-4" />
             </button>

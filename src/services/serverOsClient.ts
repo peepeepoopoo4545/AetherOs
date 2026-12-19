@@ -26,6 +26,7 @@ import {
   SystemSettingsData,
   SystemStats,
   SystemVersionInfo,
+  UiStyleKey,
 } from '../types/serverOs';
 import { applyGpuPassthrough, sanitizeAppSlug } from '../utils/composeGpu';
 import {
@@ -76,6 +77,7 @@ let mockSettings: SystemSettingsData = {
     timezone: 'America/Los_Angeles',
     port: 8080,
     accentKey: 'lavender',
+    uiStyle: 'liquid-glass',
     timezones: [
       'UTC',
       'America/New_York',
@@ -510,6 +512,7 @@ export function getAuthToken(): string | null {
 function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'AetherOS',
   };
   if (inMemoryToken) {
     headers.Authorization = `Bearer ${inMemoryToken}`;
@@ -527,6 +530,7 @@ function formatHttpErrorMessage(url: string, status: number, serverError?: strin
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       ...authHeaders(),
@@ -553,6 +557,7 @@ async function readNdjsonStream(
 ): Promise<StreamProgressEvent | null> {
   const res = await fetch(url, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders(),
     body: JSON.stringify(body),
   });
@@ -643,6 +648,21 @@ export async function setupAdminPassword(password: string): Promise<string> {
   });
   inMemoryToken = data.token;
   return data.token;
+}
+
+export async function logoutAdmin(): Promise<void> {
+  inMemoryToken = null;
+  if (IS_MOCK_MODE) return;
+  try {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+  } catch {
+    // Ignore transient network errors when locking locally
+  }
+}
+
+export async function touchSession(): Promise<void> {
+  if (IS_MOCK_MODE) return;
+  await apiFetch('/api/auth/touch', { method: 'POST' });
 }
 
 export async function fetchSetupEnvironment(): Promise<SetupEnvironmentInfo> {
@@ -1616,7 +1636,11 @@ export async function downloadFile(targetPath: string, fileName: string): Promis
     blob = new Blob([bytes], { type: 'application/octet-stream' });
   } else {
     const res = await fetch(`/api/files/download?path=${encodeURIComponent(targetPath)}`, {
-      headers: inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {},
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'AetherOS',
+        ...(inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {}),
+      },
     });
     if (!res.ok) {
       throw new Error(`Download failed (${res.status})`);
@@ -1792,6 +1816,7 @@ export async function saveGeneralSettings(params: {
   timezone: string;
   port: number;
   accentKey: MaterialAccentKey;
+  uiStyle?: UiStyleKey;
 }): Promise<{ hostname: string; port: number; requiresRestart: boolean }> {
   const safeHostname = validateHostname(params.hostname);
   const safeTimezone = validateTimezone(params.timezone);
@@ -1811,6 +1836,7 @@ export async function saveGeneralSettings(params: {
         timezone: safeTimezone,
         port: portNum,
         accentKey: params.accentKey,
+        uiStyle: params.uiStyle || mockSettings.general.uiStyle || 'liquid-glass',
       },
     };
     mockStats = { ...mockStats, hostname: safeHostname };
@@ -1826,6 +1852,7 @@ export async function saveGeneralSettings(params: {
         timezone: safeTimezone,
         port: portNum,
         accentKey: params.accentKey,
+        uiStyle: params.uiStyle,
       }),
     },
   );
@@ -1842,6 +1869,20 @@ export async function saveAppearanceAccent(accentKey: MaterialAccentKey): Promis
   await apiFetch('/api/settings/appearance', {
     method: 'POST',
     body: JSON.stringify({ accentKey }),
+  });
+}
+
+export async function saveAppearanceUiStyle(uiStyle: UiStyleKey): Promise<void> {
+  if (IS_MOCK_MODE) {
+    mockSettings = {
+      ...mockSettings,
+      general: { ...mockSettings.general, uiStyle },
+    };
+    return;
+  }
+  await apiFetch('/api/settings/appearance', {
+    method: 'POST',
+    body: JSON.stringify({ uiStyle }),
   });
 }
 
@@ -2126,7 +2167,11 @@ export async function downloadAppBackup(filename: string): Promise<void> {
     });
   } else {
     const res = await fetch(`/api/backups/${encodeURIComponent(safeName)}/download`, {
-      headers: inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {},
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'AetherOS',
+        ...(inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {}),
+      },
     });
     if (!res.ok) throw new Error(`Backup download failed (${res.status})`);
     blob = await res.blob();

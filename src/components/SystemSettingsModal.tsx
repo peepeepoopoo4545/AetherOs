@@ -45,6 +45,7 @@ import {
   triggerSystemAction,
 } from '../services/serverOsClient';
 import { MATERIAL_ACCENTS } from '../theme/materialYou';
+import { UI_STYLE_LIST } from '../theme/uiStyles';
 import {
   BackupEntry,
   CloudflareTunnelStatus,
@@ -54,6 +55,7 @@ import {
   SystemSettingsData,
   SystemStats,
   SystemVersionInfo,
+  UiStyleKey,
 } from '../types/serverOs';
 import { formatBytes } from '../utils/telemetryFormat';
 
@@ -72,8 +74,10 @@ interface SystemSettingsModalProps {
   stats: SystemStats;
   apps: InstalledApp[];
   accentKey: MaterialAccentKey;
+  uiStyle: UiStyleKey;
   versionInfo: SystemVersionInfo | null;
   onChangeAccent: (key: MaterialAccentKey) => void;
+  onChangeUiStyle: (key: UiStyleKey) => void;
   onClose: () => void;
   onSettingsUpdated: (settings: SystemSettingsData) => void;
   onCheckUpdates: (repoOverride?: string) => Promise<void>;
@@ -100,8 +104,10 @@ export function SystemSettingsModal({
   stats,
   apps,
   accentKey,
+  uiStyle,
   versionInfo,
   onChangeAccent,
+  onChangeUiStyle,
   onClose,
   onSettingsUpdated,
   onCheckUpdates,
@@ -238,6 +244,7 @@ export function SystemSettingsModal({
         timezone: timezoneInput,
         port: Number(portInput),
         accentKey,
+        uiStyle,
       });
       setRequiresRestartHint(res.requiresRestart);
       notifyOk(
@@ -438,14 +445,14 @@ export function SystemSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 p-2 backdrop-blur-md sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="System Settings"
     >
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-[var(--md-outline-variant)] bg-[#1A1B20] shadow-2xl">
+      <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet ">
         {/* Top Header */}
-        <div className="flex items-center justify-between border-b border-[var(--md-outline-variant)] bg-[#1E1F25] px-5 py-4 sm:px-6">
+        <div className="flex items-center justify-between border-b border-white/[0.14] bg-white/[0.065] px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]">
               <Sliders className="h-5 w-5" />
@@ -461,7 +468,7 @@ export function SystemSettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Close System Settings"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282A30] text-[#C4C6D0] hover:bg-[#33353C] hover:text-[#E4E2E6]"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.11] text-[#C4C6D0] hover:bg-white/[0.19] hover:text-[#E4E2E6]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -472,7 +479,7 @@ export function SystemSettingsModal({
           {/* Sidebar Navigation */}
           <nav
             aria-label="Settings Categories"
-            className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-[var(--md-outline-variant)] bg-[#16171C] p-3 md:w-64 md:flex-col md:overflow-y-auto md:border-b-0 md:border-r"
+            className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/[0.14] bg-white/[0.045] p-3 md:w-64 md:flex-col md:overflow-y-auto md:border-b-0 md:border-r"
           >
             {NAV_TABS.map((tab) => {
               const Icon = tab.icon;
@@ -485,7 +492,7 @@ export function SystemSettingsModal({
                   className={`flex shrink-0 items-center gap-2.5 rounded-full px-4 py-2.5 text-left text-xs font-medium transition md:rounded-2xl ${
                     active
                       ? 'bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
-                      : 'text-[#C4C6D0] hover:bg-[#282A30]'
+                      : 'text-[#C4C6D0] hover:bg-white/[0.14]'
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -523,7 +530,7 @@ export function SystemSettingsModal({
             {/* TAB 1: GENERAL & APPEARANCE */}
             {activeTab === 'general' && (
               <form onSubmit={handleSaveGeneral} className="space-y-6">
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
                     Server Identity & Web UI Port
                   </h3>
@@ -537,7 +544,7 @@ export function SystemSettingsModal({
                         required
                         value={hostnameInput}
                         onChange={(e) => setHostnameInput(e.target.value)}
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -547,7 +554,7 @@ export function SystemSettingsModal({
                       <select
                         value={timezoneInput}
                         onChange={(e) => setTimezoneInput(e.target.value)}
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       >
                         {(settings?.general.timezones || [timezoneInput]).map((tz) => (
                           <option key={tz} value={tz}>
@@ -567,12 +574,12 @@ export function SystemSettingsModal({
                         required
                         value={portInput}
                         onChange={(e) => setPortInput(Number(e.target.value))}
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                   </div>
                   {requiresRestartHint && (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--md-primary)]/30 bg-[#282A30] px-4 py-3 text-xs text-[#E4E2E6]">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--md-primary)]/30 bg-white/[0.11] px-4 py-3 text-xs text-[#E4E2E6]">
                       <span>Service restart required for the updated Web UI port to take effect.</span>
                       <button
                         type="button"
@@ -589,12 +596,89 @@ export function SystemSettingsModal({
                   )}
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
-                    Material You Dynamic Accent
+                    UI Style & Design Language
                   </h3>
                   <p className="mt-1 text-xs text-[#9E9FA8]">
-                    Synced across all tonal surfaces, switches, and server sessions.
+                    Switch instantly between Liquid Glass, classic Material You, Obsidian console, and Nordic Frost.
+                  </p>
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {UI_STYLE_LIST.map((style) => {
+                      const active = uiStyle === style.key;
+                      return (
+                        <button
+                          key={style.key}
+                          type="button"
+                          onClick={() => onChangeUiStyle(style.key)}
+                          data-testid={`ui-style-option-${style.key}`}
+                          aria-pressed={active}
+                          className={`group flex flex-col gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                            active
+                              ? 'border-[var(--md-primary)] bg-white/[0.12]'
+                              : 'border-white/[0.14] bg-white/[0.045] hover:border-white/[0.24] hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {/* Mini Live Preview Window */}
+                          <div
+                            className="relative h-16 w-full overflow-hidden rounded-xl border border-white/10 p-2"
+                            style={{ background: style.preview.canvas }}
+                            aria-hidden="true"
+                          >
+                            {style.preview.glow !== 'none' && (
+                              <div
+                                className="pointer-events-none absolute inset-0"
+                                style={{ background: style.preview.glow }}
+                              />
+                            )}
+                            <div
+                              className="relative mb-1.5 h-2.5 w-full"
+                              style={{
+                                background: style.preview.bar,
+                                border: `1px solid ${style.preview.border}`,
+                                borderRadius: style.preview.radius,
+                              }}
+                            />
+                            <div className="relative grid grid-cols-3 gap-1.5">
+                              {[0, 1, 2].map((cell) => (
+                                <div
+                                  key={cell}
+                                  className="h-7"
+                                  style={{
+                                    background: style.preview.card,
+                                    border: `1px solid ${style.preview.border}`,
+                                    borderRadius: style.preview.radius,
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[#F2F4FA]">{style.label}</p>
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-[#A8B0C2]">
+                                {style.description}
+                              </p>
+                            </div>
+                            {active && (
+                              <span className="shrink-0 rounded-full bg-[var(--md-primary-container)] px-2 py-0.5 text-[10px] font-semibold text-[var(--md-on-primary-container)]">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
+                  <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
+                    Dynamic Accent Color
+                  </h3>
+                  <p className="mt-1 text-xs text-[#9E9FA8]">
+                    Synced across all surfaces, switches, controls, and server sessions.
                   </p>
                   <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                     {Object.values(MATERIAL_ACCENTS).map((palette) => {
@@ -606,8 +690,8 @@ export function SystemSettingsModal({
                           onClick={() => onChangeAccent(palette.key)}
                           className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
                             active
-                              ? 'border-[var(--md-primary)] bg-[#282A30]'
-                              : 'border-[var(--md-outline-variant)] bg-[#1A1B20] hover:bg-[#24262D]'
+                              ? 'border-[var(--md-primary)] bg-white/[0.11]'
+                              : 'border-white/[0.14] bg-white/[0.055] hover:bg-[#24262D]'
                           }`}
                         >
                           <span
@@ -627,13 +711,13 @@ export function SystemSettingsModal({
                 </div>
 
                 {IS_MOCK_MODE && onPreviewSetupWizard && (
-                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                     <div>
                       <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
                         First-Time Setup Wizard
                       </h3>
                       <p className="mt-1 text-xs text-[#9E9FA8]">
-                        Preview the 4-step Material You onboarding experience shown on fresh Ubuntu Server installations.
+                        Preview the 4-step onboarding experience shown on fresh Ubuntu Server installations.
                       </p>
                     </div>
                     <button
@@ -668,7 +752,7 @@ export function SystemSettingsModal({
               <div className="space-y-6">
                 <form
                   onSubmit={handleChangePassword}
-                  className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5"
+                  className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5"
                 >
                   <div className="flex items-center gap-2.5">
                     <KeyRound className="h-4 w-4 text-[var(--md-primary)]" />
@@ -689,7 +773,7 @@ export function SystemSettingsModal({
                         value={currentPw}
                         onChange={(e) => setCurrentPw(e.target.value)}
                         placeholder="Current admin password"
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -703,7 +787,7 @@ export function SystemSettingsModal({
                         value={newPw}
                         onChange={(e) => setNewPw(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -717,7 +801,7 @@ export function SystemSettingsModal({
                         value={confirmPw}
                         onChange={(e) => setConfirmPw(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -732,7 +816,7 @@ export function SystemSettingsModal({
                   </div>
                 </form>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
@@ -745,7 +829,7 @@ export function SystemSettingsModal({
                     <button
                       type="button"
                       onClick={onLockSession}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#282A30] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-[#33353C]"
+                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.11] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
                     >
                       <Lock className="h-3.5 w-3.5" />
                       Lock Session Now
@@ -766,7 +850,7 @@ export function SystemSettingsModal({
                         className={`rounded-full px-4 py-2 text-xs font-medium transition ${
                           autoLockMinutes === opt.mins
                             ? 'bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
-                            : 'bg-[#282A30] text-[#C4C6D0] hover:bg-[#33353C]'
+                            : 'bg-white/[0.11] text-[#C4C6D0] hover:bg-white/[0.19]'
                         }`}
                       >
                         {opt.label}
@@ -780,7 +864,7 @@ export function SystemSettingsModal({
             {/* TAB 3: NETWORK & FIREWALL */}
             {activeTab === 'network' && (
               <div className="space-y-6">
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
                       Network Interfaces & DNS
@@ -793,7 +877,7 @@ export function SystemSettingsModal({
                     {(netData?.interfaces || []).map((nic) => (
                       <div
                         key={nic.iface}
-                        className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-4"
+                        className="rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4"
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-sm font-semibold text-[#E4E2E6]">
@@ -813,7 +897,7 @@ export function SystemSettingsModal({
                   </div>
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
@@ -840,7 +924,7 @@ export function SystemSettingsModal({
                         {netData.ufw.active ? 'UFW Active — Click to Disable' : 'UFW Inactive — Enable'}
                       </button>
                     ) : (
-                      <span className="rounded-full bg-[#282A30] px-3 py-1 text-xs text-[#9E9FA8]">
+                      <span className="rounded-full bg-white/[0.11] px-3 py-1 text-xs text-[#9E9FA8]">
                         UFW Not Installed
                       </span>
                     )}
@@ -854,7 +938,7 @@ export function SystemSettingsModal({
                         key={port}
                         type="button"
                         onClick={() => handleUfwAction({ action: 'allow', portSpec: port })}
-                        className="rounded-full bg-[#282A30] px-3 py-1.5 font-mono text-xs text-[#E4E2E6] hover:bg-[#33353C]"
+                        className="rounded-full bg-white/[0.11] px-3 py-1.5 font-mono text-xs text-[#E4E2E6] hover:bg-white/[0.19]"
                       >
                         + {port}
                       </button>
@@ -865,7 +949,7 @@ export function SystemSettingsModal({
                         value={customUfwPort}
                         onChange={(e) => setCustomUfwPort(e.target.value)}
                         placeholder="e.g. 9000/tcp"
-                        className="min-w-0 flex-1 rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3 py-1.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none sm:w-32 sm:flex-none"
+                        className="min-w-0 flex-1 rounded-xl border border-white/[0.14] bg-white/[0.11] px-3 py-1.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none sm:w-32 sm:flex-none"
                       />
                       <button
                         type="button"
@@ -885,7 +969,7 @@ export function SystemSettingsModal({
                     {(netData?.ufw.rules || []).map((rule) => (
                       <div
                         key={rule.num}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] px-4 py-2.5 text-xs"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.14] bg-white/[0.055] px-4 py-2.5 text-xs"
                       >
                         <div className="flex items-center gap-3 font-mono">
                           <span className="text-[#9E9FA8]">#{rule.num}</span>
@@ -913,7 +997,7 @@ export function SystemSettingsModal({
             {/* TAB 4: CLOUDFLARE TUNNEL */}
             {activeTab === 'tunnel' && (
               <div className="space-y-6">
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
@@ -927,7 +1011,7 @@ export function SystemSettingsModal({
                       className={`rounded-full px-3.5 py-1 text-xs font-semibold ${
                         tunnel?.status === 'connected'
                           ? 'bg-[#21422C] text-[#A6D5B0]'
-                          : 'bg-[#282A30] text-[#9E9FA8]'
+                          : 'bg-white/[0.11] text-[#9E9FA8]'
                       }`}
                     >
                       {tunnel?.status === 'connected' ? 'Connected' : 'Disconnected'}
@@ -944,7 +1028,7 @@ export function SystemSettingsModal({
                         value={cfToken}
                         onChange={(e) => setCfToken(e.target.value)}
                         placeholder="eyJhIjoi... or sudo cloudflared service install eyJ..."
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                       <p className="mt-1.5 text-[11px] text-[#9E9FA8]">
                         Paste either the connector token (<span className="font-mono">eyJ...</span>) or the full <span className="font-mono">cloudflared</span> / <span className="font-mono">docker run</span> snippet from Cloudflare Zero Trust — the token is extracted automatically and passed via environment variable.
@@ -972,7 +1056,7 @@ export function SystemSettingsModal({
                   </form>
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-semibold uppercase tracking-wider text-[#9E9FA8]">
                       cloudflared Container Logs
@@ -985,14 +1069,14 @@ export function SystemSettingsModal({
                         type="button"
                         onClick={handleRefreshTunnel}
                         disabled={loading}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-outline-variant)] px-3 py-1 text-[11px] font-medium text-[#C4C6D0] hover:bg-[#282A30] disabled:opacity-40"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] px-3 py-1 text-[11px] font-medium text-[#C4C6D0] hover:bg-white/[0.14] disabled:opacity-40"
                       >
                         <RefreshCw className="h-3 w-3" />
                         Refresh Status
                       </button>
                     </div>
                   </div>
-                  <div className="max-h-48 overflow-y-auto rounded-2xl border border-[var(--md-outline-variant)] bg-[#121318] p-3 font-mono text-[11px] text-[#C4C6D0]">
+                  <div className="max-h-48 overflow-y-auto rounded-2xl border border-white/[0.14] bg-black/30 p-3 font-mono text-[11px] text-[#C4C6D0]">
                     {tunnel?.logs.length ? (
                       tunnel.logs.map((line, i) => <div key={i}>{line}</div>)
                     ) : (
@@ -1008,17 +1092,17 @@ export function SystemSettingsModal({
             {/* TAB 5: HARDWARE & GPU DEFAULTS */}
             {activeTab === 'gpu' && (
               <div className="space-y-6">
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
                     Detected Compute Hardware
                   </h3>
                   <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-4">
+                    <div className="rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4">
                       <p className="text-[11px] uppercase tracking-wider text-[#9E9FA8]">CPU</p>
                       <p className="mt-1 text-sm font-semibold text-[#E4E2E6]">{stats.cpu.model}</p>
                       <p className="mt-1 text-xs text-[#C4C6D0]">{stats.cpu.cores} logical cores</p>
                     </div>
-                    <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-4">
+                    <div className="rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4">
                       <p className="text-[11px] uppercase tracking-wider text-[#9E9FA8]">Memory</p>
                       <p className="mt-1 text-sm font-semibold text-[#E4E2E6]">
                         {stats.memory.totalGb} GB RAM
@@ -1027,7 +1111,7 @@ export function SystemSettingsModal({
                         {stats.memory.usedGb} GB active ({stats.memory.percent}%)
                       </p>
                     </div>
-                    <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-4">
+                    <div className="rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4">
                       <p className="text-[11px] uppercase tracking-wider text-[#9E9FA8]">GPU</p>
                       <p className="mt-1 text-sm font-semibold text-[#E4E2E6]">{stats.gpu.model}</p>
                       <p className="mt-1 text-xs text-[#C4C6D0]">
@@ -1037,7 +1121,7 @@ export function SystemSettingsModal({
                   </div>
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
@@ -1053,7 +1137,7 @@ export function SystemSettingsModal({
                       aria-checked={defaultGpuForNewApps}
                       onClick={() => handleToggleDefaultGpu(!defaultGpuForNewApps)}
                       className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
-                        defaultGpuForNewApps ? 'bg-[var(--md-primary)]' : 'bg-[#33353C]'
+                        defaultGpuForNewApps ? 'bg-[var(--md-primary)]' : 'bg-white/[0.17]'
                       }`}
                     >
                       <span
@@ -1067,7 +1151,7 @@ export function SystemSettingsModal({
                   </div>
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
@@ -1097,7 +1181,7 @@ export function SystemSettingsModal({
             {/* TAB 6: BACKUPS & RESTORE */}
             {activeTab === 'backups' && (
               <div className="space-y-6">
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
                     Backup Storage & Snapshot Creator
                   </h3>
@@ -1111,12 +1195,12 @@ export function SystemSettingsModal({
                           type="text"
                           value={backupDir}
                           onChange={(e) => setBackupDir(e.target.value)}
-                          className="min-w-0 flex-1 rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                          className="min-w-0 flex-1 rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={handleSaveBackupDir}
-                          className="shrink-0 whitespace-nowrap rounded-full bg-[#282A30] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-[#33353C]"
+                          className="shrink-0 whitespace-nowrap rounded-full bg-white/[0.11] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
                         >
                           Save Path
                         </button>
@@ -1131,7 +1215,7 @@ export function SystemSettingsModal({
                         <select
                           value={selectedBackupSlug}
                           onChange={(e) => setSelectedBackupSlug(e.target.value)}
-                          className="min-w-0 flex-1 rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2 text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                          className="min-w-0 flex-1 rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2 text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                         >
                           {apps.map((app) => (
                             <option key={app.id} value={app.slug}>
@@ -1153,7 +1237,7 @@ export function SystemSettingsModal({
                   </div>
                 </div>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h4 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#9E9FA8]">
                     Available Backup Archives ({backups.length})
                   </h4>
@@ -1164,7 +1248,7 @@ export function SystemSettingsModal({
                       {backups.map((b) => (
                         <div
                           key={b.filename}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] px-4 py-3"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.14] bg-white/[0.055] px-4 py-3"
                         >
                           <div>
                             <p className="font-mono text-xs font-semibold text-[#E4E2E6]">
@@ -1179,7 +1263,7 @@ export function SystemSettingsModal({
                             <button
                               type="button"
                               onClick={() => downloadAppBackup(b.filename)}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#282A30] px-3 py-1.5 text-[11px] text-[#E4E2E6] hover:bg-[#33353C]"
+                              className="inline-flex items-center gap-1 rounded-full bg-white/[0.11] px-3 py-1.5 text-[11px] text-[#E4E2E6] hover:bg-white/[0.19]"
                             >
                               <Download className="h-3 w-3" />
                               Download
@@ -1244,7 +1328,7 @@ export function SystemSettingsModal({
 
                 <form
                   onSubmit={handleSaveRepoAndCheck}
-                  className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5"
+                  className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1271,7 +1355,7 @@ export function SystemSettingsModal({
                         value={githubRepo}
                         onChange={(e) => setGithubRepo(e.target.value)}
                         placeholder="owner/aetheros"
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1283,7 +1367,7 @@ export function SystemSettingsModal({
                         value={githubBranch}
                         onChange={(e) => setGithubBranch(e.target.value)}
                         placeholder="main"
-                        className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                        className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 font-mono text-xs text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1295,7 +1379,7 @@ export function SystemSettingsModal({
                     <button
                       type="submit"
                       disabled={loading}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#282A30] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-[#33353C]"
+                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.11] px-4 py-2 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       Save & Check for Updates
@@ -1303,7 +1387,7 @@ export function SystemSettingsModal({
                   </div>
                 </form>
 
-                <div className="rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] p-5">
+                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
                     Service & Host Power Controls
                   </h3>
@@ -1314,7 +1398,7 @@ export function SystemSettingsModal({
                         const res = await triggerSystemAction('restart-service');
                         notifyOk(res.message);
                       }}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#282A30] px-4 py-2.5 text-xs font-medium text-[#E4E2E6] hover:bg-[#33353C]"
+                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.11] px-4 py-2.5 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Restart AetherOS Service
@@ -1322,7 +1406,7 @@ export function SystemSettingsModal({
                     <button
                       type="button"
                       onClick={() => onRequestPowerAction('reboot')}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#282A30] px-4 py-2.5 text-xs font-medium text-[#E4E2E6] hover:bg-[#33353C]"
+                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.11] px-4 py-2.5 text-xs font-medium text-[#E4E2E6] hover:bg-white/[0.19]"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Reboot Host

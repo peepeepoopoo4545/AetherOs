@@ -88,13 +88,13 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#05080f]/52 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Network Share (SMB)"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[var(--md-outline-variant)] bg-[#1E1F25] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--md-outline-variant)] px-6 py-4">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet ">
+        <div className="flex items-center justify-between border-b border-white/[0.14] px-6 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]">
               <Network className="h-5 w-5" />
@@ -110,7 +110,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
             type="button"
             onClick={onClose}
             aria-label="Close SMB modal"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282A30] text-[#C4C6D0] hover:bg-[#33353C]"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.11] text-[#C4C6D0] hover:bg-white/[0.19]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -140,7 +140,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-4">
+          <form onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-[#C4C6D0]">Share Name</label>
@@ -150,7 +150,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                   value={shareName}
                   onChange={(e) => setShareName(e.target.value)}
                   placeholder="media-pool"
-                  className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
               <div>
@@ -162,7 +162,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                   value={smbPassword}
                   onChange={(e) => setSmbPassword(e.target.value)}
                   placeholder="Optional (min 4 chars to set/update)"
-                  className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2.5 text-sm text-[#E4E2E6] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
             </div>
@@ -173,7 +173,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                 type="text"
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                className="w-full rounded-xl border border-[var(--md-outline-variant)] bg-[#282A30] px-3.5 py-2 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
               />
             </div>
 
@@ -224,7 +224,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
             </div>
 
             {!shareState || shareState.shares.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] p-4 text-center text-xs text-[#9E9FA8]">
+              <div className="rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4 text-center text-xs text-[#9E9FA8]">
                 No managed SMB shares configured yet.
               </div>
             ) : (
@@ -234,16 +234,16 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                   return (
                     <div
                       key={s.name}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[#1A1B20] px-4 py-3"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.14] bg-white/[0.055] px-4 py-3"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs font-semibold text-[#E4E2E6]">{unc}</span>
-                          <span className="rounded-full bg-[#282A30] px-2 py-0.5 text-[10px] text-[#C4C6D0]">
+                          <span className="rounded-full bg-white/[0.11] px-2 py-0.5 text-[10px] text-[#C4C6D0]">
                             {s.readOnly ? 'Read-Only' : 'Read/Write'}
                           </span>
                           {s.guestOk && (
-                            <span className="rounded-full bg-[#282A30] px-2 py-0.5 text-[10px] text-[#C4C6D0]">
+                            <span className="rounded-full bg-white/[0.11] px-2 py-0.5 text-[10px] text-[#C4C6D0]">
                               Guest OK
                             </span>
                           )}
@@ -254,7 +254,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                         <button
                           type="button"
                           onClick={() => handleCopy(unc, s.name)}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#282A30] px-3 py-1.5 text-[11px] text-[#E4E2E6] hover:bg-[#33353C]"
+                          className="inline-flex items-center gap-1 rounded-full bg-white/[0.11] px-3 py-1.5 text-[11px] text-[#E4E2E6] hover:bg-white/[0.19]"
                         >
                           {copiedKey === s.name ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                           {copiedKey === s.name ? 'Copied' : 'Copy'}
