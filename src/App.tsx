@@ -445,6 +445,7 @@ export default function App() {
       </div>
 
       {/* Foreground Workspace */}
+      {!(!IS_MOCK_MODE && authStatus.requiresSetup) && (
       <div className="relative z-10 flex min-h-screen flex-col">
         <TopStatusBar
           stats={stats}
@@ -611,6 +612,7 @@ export default function App() {
           onOpenSettings={() => openSettingsTab('general')}
         />
       </div>
+      )}
 
       {/* Modals & Drawers */}
       <AppStoreModal

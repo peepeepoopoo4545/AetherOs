@@ -247,24 +247,25 @@ export function SetupWizard({
       role="dialog"
       aria-modal="true"
       aria-labelledby="setup-wizard-title"
-      className="fixed inset-0 z-50 flex min-h-screen flex-col items-center justify-center overflow-y-auto bg-[radial-gradient(ellipse_at_top_left,rgba(var(--lg-accent-rgb),0.18),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(var(--lg-accent-secondary-rgb),0.16),transparent_55%),#070a10] px-4 py-8 text-[var(--md-on-surface)]"
+      className="fixed inset-0 z-50 overflow-y-auto bg-[#070a10] text-[var(--md-on-surface)]"
     >
-      {/* Subtle Dynamic Liquid Glass Ambient Surface Tint */}
+      {/* Subtle Dynamic Ambient Surface Tint */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
       >
         <div
           className="absolute -top-40 left-1/2 h-[520px] w-[720px] -translate-x-1/2 rounded-full blur-[120px] transition-colors duration-500"
-          style={{ backgroundColor: `${activePalette.primary}18` }}
+          style={{ backgroundColor: `${activePalette.primary}22` }}
         />
         <div
           className="absolute -bottom-32 right-0 h-[360px] w-[480px] rounded-full blur-[120px] transition-colors duration-500"
-          style={{ backgroundColor: `${activePalette.tertiary}12` }}
+          style={{ backgroundColor: `${activePalette.tertiary}18` }}
         />
       </div>
 
-      <div className="relative z-10 w-full max-w-3xl">
+      <div className="relative z-10 flex min-h-full flex-col items-center justify-center px-4 py-8">
+        <div className="w-full max-w-3xl">
         {/* Top Brand & Preview Exit Bar */}
         <div className="mb-5 flex items-center justify-between gap-4 px-1">
           <div className="flex items-center gap-3">
@@ -293,10 +294,10 @@ export function SetupWizard({
           )}
         </div>
 
-        {/* Main Elevated Material 3 Surface Card */}
-        <div className="overflow-hidden rounded-[28px] border border-white/[0.14] bg-white/[0.055]">
+        {/* Main Elevated Wizard Surface Card */}
+        <div className="overflow-hidden rounded-[28px] border border-white/[0.16] bg-[#121620]/95 shadow-[0_28px_70px_-20px_rgba(0,0,0,0.85)] backdrop-blur-2xl">
           {/* Stepper Rail */}
-          <div className="border-b border-white/[0.14] bg-white/[0.045] px-5 py-4 sm:px-7">
+          <div className="border-b border-white/[0.12] bg-[#0d111a]/80 px-5 py-4 sm:px-7">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {STEPS.map((item) => {
                 const Icon = item.icon;
@@ -840,6 +841,7 @@ export function SetupWizard({
               </div>
             </div>
           </form>
+        </div>
         </div>
       </div>
     </div>
