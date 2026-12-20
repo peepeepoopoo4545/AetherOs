@@ -1,5 +1,6 @@
 import {
   Archive,
+  Bell,
   CheckCircle2,
   Cloud,
   Cpu,
@@ -61,11 +62,15 @@ import {
   UiStyleKey,
 } from '../types/serverOs';
 import { formatBytes } from '../utils/telemetryFormat';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import { GpuDriverCard } from './GpuDriverCard';
+import { MobileAlertsCard } from './MobileAlertsCard';
+import { MobileDevicesCard } from './MobileDevicesCard';
 
 export type SettingsTabKey =
   | 'general'
   | 'security'
+  | 'notifications'
   | 'network'
   | 'tunnel'
   | 'gpu'
@@ -98,7 +103,8 @@ interface SystemSettingsModalProps {
 
 const NAV_TABS: { key: SettingsTabKey; label: string; icon: typeof Sliders }[] = [
   { key: 'general', label: 'General & Appearance', icon: Palette },
-  { key: 'security', label: 'Security & Account', icon: Shield },
+  { key: 'security', label: 'Security & Pairing', icon: Shield },
+  { key: 'notifications', label: 'Mobile Alerts', icon: Bell },
   { key: 'network', label: 'Network & Firewall', icon: Globe },
   { key: 'tunnel', label: 'Cloudflare Tunnel', icon: Cloud },
   { key: 'gpu', label: 'Hardware & GPU', icon: Cpu },
@@ -168,6 +174,10 @@ export function SystemSettingsModal({
   // Updates
   const [githubRepo, setGithubRepo] = useState('');
   const [githubBranch, setGithubBranch] = useState('main');
+
+  // Destructive action confirmations
+  const [confirmPruneOpen, setConfirmPruneOpen] = useState(false);
+  const [restoreTargetFilename, setRestoreTargetFilename] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -513,12 +523,12 @@ export function SystemSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 p-2 backdrop-blur-md sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 p-0 backdrop-blur-md sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="System Settings"
     >
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl liquid-glass-sheet ">
+      <div className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden rounded-none pb-[env(safe-area-inset-bottom)] liquid-glass-sheet sm:h-[90vh] sm:rounded-3xl sm:pb-0">
         {/* Top Header */}
         <div className="flex items-center justify-between border-b border-white/[0.14] bg-white/[0.065] px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
@@ -1206,7 +1216,14 @@ export function SystemSettingsModal({
                     ))}
                   </div>
                 </div>
+
+                <MobileDevicesCard onBanner={(type, text) => setBanner({ type, text })} />
               </div>
+            )}
+
+            {/* TAB 2B: MOBILE ALERTS */}
+            {activeTab === 'notifications' && (
+              <MobileAlertsCard onBanner={(type, text) => setBanner({ type, text })} />
             )}
 
             {/* TAB 3: NETWORK & FIREWALL */}
@@ -1548,8 +1565,8 @@ export function SystemSettingsModal({
                     <button
                       type="button"
                       disabled={loading}
-                      onClick={handlePruneDocker}
-                      className="inline-flex items-center gap-2 rounded-full bg-[var(--md-primary-container)] px-5 py-2.5 text-xs font-semibold text-[var(--md-on-primary-container)]"
+                      onClick={() => setConfirmPruneOpen(true)}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--md-primary-container)] px-5 py-2.5 text-xs font-semibold text-[var(--md-on-primary-container)] cursor-pointer"
                     >
                       <Sparkles className="h-4 w-4" />
                       Prune Unused Images & Cache
@@ -1658,8 +1675,8 @@ export function SystemSettingsModal({
                             <button
                               type="button"
                               disabled={loading}
-                              onClick={() => handleRestoreBackup(b.filename)}
-                              className="inline-flex items-center gap-1 rounded-full bg-[var(--md-primary-container)] px-3 py-1.5 text-[11px] font-medium text-[var(--md-on-primary-container)]"
+                              onClick={() => setRestoreTargetFilename(b.filename)}
+                              className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--md-primary-container)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--md-on-primary-container)] cursor-pointer"
                             >
                               <Upload className="h-3 w-3" />
                               Restore
@@ -1834,6 +1851,37 @@ export function SystemSettingsModal({
           </div>
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={confirmPruneOpen}
+        title="Prune Unused Docker Data?"
+        subtitle="docker system prune -f"
+        description="This permanently removes dangling images, stopped orphan containers, unused networks, and Docker build cache to reclaim disk space. Running containers are not affected."
+        confirmLabel="Prune Now"
+        tone="warning"
+        busy={loading}
+        onCancel={() => setConfirmPruneOpen(false)}
+        onConfirm={async () => {
+          setConfirmPruneOpen(false);
+          await handlePruneDocker();
+        }}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(restoreTargetFilename)}
+        title="Restore App Backup?"
+        subtitle={restoreTargetFilename || 'Backup Archive'}
+        description="Restoring overwrites the app's current stack files and persistent appdata folder with the contents of this archive. Make sure you have a recent backup if you want to keep current changes."
+        confirmLabel="Restore Backup"
+        tone="warning"
+        busy={loading}
+        onCancel={() => setRestoreTargetFilename(null)}
+        onConfirm={async () => {
+          const name = restoreTargetFilename;
+          setRestoreTargetFilename(null);
+          if (name) await handleRestoreBackup(name);
+        }}
+      />
     </div>
   );
 }

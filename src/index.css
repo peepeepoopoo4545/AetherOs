@@ -580,9 +580,9 @@
 
   /* Adaptive Top Bar */
   .ui-header-shell {
-    padding-top: var(--ui-bar-margin);
-    padding-left: var(--ui-bar-margin);
-    padding-right: var(--ui-bar-margin);
+    padding-top: max(var(--ui-bar-margin), env(safe-area-inset-top));
+    padding-left: max(var(--ui-bar-margin), env(safe-area-inset-left));
+    padding-right: max(var(--ui-bar-margin), env(safe-area-inset-right));
   }
 
   .liquid-glass-bar {
@@ -614,6 +614,7 @@
     border: 1px solid var(--lg-border-strong);
     box-shadow: var(--lg-shadow-elevated);
     border-radius: var(--ui-control-radius);
+    margin-bottom: env(safe-area-inset-bottom);
   }
 
   /* Modal, Drawer, & Menu Sheets */

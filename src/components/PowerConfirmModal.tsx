@@ -77,14 +77,14 @@ export function PowerConfirmModal({ action, onClose, onConfirm }: PowerConfirmMo
               : 'The host machine will power off completely. Physical or Wake-on-LAN access will be required to boot again.'}
         </p>
 
-        <div className="mt-6 flex items-center justify-end gap-2.5">
+        <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-end">
           <button
             type="button"
             onClick={() => {
               setResultMessage(null);
               onClose();
             }}
-            className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
+            className="min-h-[44px] rounded-full bg-white/[0.11] px-5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] cursor-pointer"
           >
             {resultMessage ? 'Close' : 'Cancel'}
           </button>
@@ -93,7 +93,7 @@ export function PowerConfirmModal({ action, onClose, onConfirm }: PowerConfirmMo
               type="button"
               disabled={submitting}
               onClick={handleConfirm}
-              className={`h-9 rounded-full px-4 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50 ${
+              className={`min-h-[44px] rounded-full px-5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer ${
                 isReboot
                   ? 'bg-[#DEC58D] text-[#3B2E08]'
                   : 'bg-[#FFB4AB] text-[#690005]'

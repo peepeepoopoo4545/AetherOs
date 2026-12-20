@@ -67,6 +67,19 @@ import {
   validateTimezone,
   validateUfwPortSpec,
 } from './systemGuard.js';
+import {
+  buildPairingPayload,
+  createDeviceStore,
+} from './deviceAuth.js';
+import {
+  ALERT_EVENT_KEYS,
+  createAlertCooldownTracker,
+  createEndpointRecord,
+  DEFAULT_NOTIFICATION_SETTINGS,
+  formatAlertPayload,
+  normalizeNotificationSettings,
+  validateWebhookDestination,
+} from './notificationsHelper.js';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -84,6 +97,7 @@ const DEFAULT_BACKUP_DIR = path.resolve(process.env.BACKUP_BASE_DIR || '/opt/ser
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const AUTH_HASH_FILE = path.resolve(ROOT_DIR, '.admin-hash');
 const SESSIONS_FILE = path.resolve(ROOT_DIR, '.sessions.json');
+const DEVICES_FILE = path.resolve(ROOT_DIR, '.devices.json');
 const OVERRIDES_FILE = path.resolve(ROOT_DIR, 'app-overrides.json');
 const SETTINGS_FILE = path.resolve(ROOT_DIR, 'settings.json');
 const GIT_COMMIT_FILE = path.resolve(ROOT_DIR, '.git-commit');
@@ -91,6 +105,11 @@ const JUST_UPDATED_FILE = path.resolve(ROOT_DIR, '.just-updated');
 const SMB_CONF_PATH = '/etc/samba/smb.conf';
 const TUNNEL_CONTAINER_NAME = 'aetheros-cloudflared';
 const SERVER_BOOT_ID = crypto.randomUUID();
+const deviceStore = createDeviceStore(DEVICES_FILE);
+const activeDeviceSockets = new Map();
+const alertCooldown = createAlertCooldownTracker();
+const lastRunningApps = new Map();
+let lastUpdateAlertCommit = '';
 let systemUpdateInProgress = false;
 let activeTunnelToken = '';
 
@@ -553,6 +572,145 @@ function extractAuthContext(req) {
   return null;
 }
 
+function verifyAnyAuthToken(token, { touch = false } = {}) {
+  const session = verifySessionToken(token, { touch });
+  if (session) return { ...session, authKind: 'session' };
+  const device = deviceStore.verify(token, { touch });
+  if (device) return { ...device, authKind: 'device', deviceId: device.id };
+  return null;
+}
+
+function getNotificationSettings() {
+  return normalizeNotificationSettings(getSettings().notifications || DEFAULT_NOTIFICATION_SETTINGS);
+}
+
+function saveNotificationSettings(next) {
+  const normalized = normalizeNotificationSettings(next);
+  updateSettings({ notifications: normalized });
+  return normalized;
+}
+
+function recordAlertHistory(entry) {
+  try {
+    const current = getNotificationSettings();
+    const history = [entry, ...(current.history || [])].slice(0, 25);
+    saveNotificationSettings({ ...current, history });
+  } catch {
+    // Ignore history persistence error
+  }
+}
+
+async function emitAlert(event, { title, message, severity = 'warning', metadata = {}, force = false, cooldownKey = '' } = {}) {
+  const cfg = getNotificationSettings();
+  if (!force && (!cfg.enabled || !cfg.events[event])) {
+    return { sent: 0, failed: 0, skipped: true };
+  }
+  const endpoints = Array.isArray(cfg.endpoints) ? cfg.endpoints : [];
+  if (endpoints.length === 0) {
+    return { sent: 0, failed: 0, skipped: true };
+  }
+  if (!force) {
+    const key = cooldownKey || `${event}:${title || ''}`;
+    if (!alertCooldown.shouldSend(key)) {
+      return { sent: 0, failed: 0, skipped: true };
+    }
+  }
+
+  const payload = formatAlertPayload({
+    event,
+    title,
+    message,
+    severity,
+    hostname: os.hostname(),
+    version: readLocalAppVersion(),
+    metadata,
+  });
+
+  let sent = 0;
+  let failed = 0;
+  let lastError = '';
+
+  await Promise.allSettled(
+    endpoints.map(async (ep) => {
+      try {
+        const safeUrl = await validateWebhookDestination(ep.url, {
+          allowPrivateLan: Boolean(ep.allowPrivateLan),
+        });
+        const isNtfy = ep.format === 'ntfy';
+        const resp = await fetch(safeUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: isNtfy
+            ? {
+                'Content-Type': 'text/plain; charset=utf-8',
+                Title: payload.title.slice(0, 120),
+                Priority: severity === 'critical' ? 'urgent' : severity === 'warning' ? 'high' : 'default',
+                Tags: 'server,aetheros',
+              }
+            : { 'Content-Type': 'application/json', 'User-Agent': `AetherOS/${payload.version}` },
+          body: isNtfy ? `${payload.message}\n(${payload.hostname})` : JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        sent += 1;
+      } catch (err) {
+        failed += 1;
+        lastError = err instanceof Error ? err.message : 'Delivery failed';
+      }
+    }),
+  );
+
+  recordAlertHistory({
+    id: crypto.randomUUID(),
+    event,
+    title: payload.title,
+    message: payload.message,
+    severity,
+    sent,
+    failed,
+    error: lastError || undefined,
+    timestamp: payload.timestamp,
+  });
+
+  return { sent, failed, error: lastError || undefined };
+}
+
+function registerDeviceSocket(deviceId, ws) {
+  if (!deviceId) return;
+  let set = activeDeviceSockets.get(deviceId);
+  if (!set) {
+    set = new Set();
+    activeDeviceSockets.set(deviceId, set);
+  }
+  set.add(ws);
+}
+
+function unregisterDeviceSocket(deviceId, ws) {
+  if (!deviceId) return;
+  const set = activeDeviceSockets.get(deviceId);
+  if (!set) return;
+  set.delete(ws);
+  if (set.size === 0) activeDeviceSockets.delete(deviceId);
+}
+
+function closeSocketsForDevice(deviceId) {
+  const set = activeDeviceSockets.get(deviceId);
+  if (!set) return;
+  for (const sock of set) {
+    try {
+      if (sock.readyState === sock.OPEN) {
+        sock.send(JSON.stringify({ type: 'error', message: 'Paired device token was revoked.' }));
+      }
+      sock.close();
+    } catch {
+      // Ignore close failures
+    }
+  }
+  activeDeviceSockets.delete(deviceId);
+}
+
 function requireAuth(req, res, next) {
   const auth = extractAuthContext(req);
   if (!auth) {
@@ -562,7 +720,7 @@ function requireAuth(req, res, next) {
     return res.status(403).json({ error: 'Cross-origin request blocked.' });
   }
   const shouldTouch = !PASSIVE_AUTH_PATHS.has(req.path);
-  const verified = verifySessionToken(auth.token, { touch: shouldTouch });
+  const verified = verifyAnyAuthToken(auth.token, { touch: shouldTouch });
   if (!verified) {
     if (auth.source === 'cookie') {
       clearSessionCookie(req, res);
@@ -780,12 +938,18 @@ async function fetchLiveContainerStatsMap() {
 
 // --- Public Auth & Health Endpoints ---
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: 'live', bootId: SERVER_BOOT_ID, uptime: process.uptime() });
+  res.json({
+    ok: true,
+    mode: 'live',
+    version: readLocalAppVersion(),
+    bootId: SERVER_BOOT_ID,
+    uptime: process.uptime(),
+  });
 });
 
 app.get('/api/auth/status', (req, res) => {
   const auth = extractAuthContext(req);
-  const verified = auth ? verifySessionToken(auth.token, { touch: false }) : null;
+  const verified = auth ? verifyAnyAuthToken(auth.token, { touch: false }) : null;
   if (auth && auth.source === 'cookie' && !verified) {
     clearSessionCookie(req, res);
   }
@@ -793,6 +957,7 @@ app.get('/api/auth/status', (req, res) => {
     requiresAuth: true,
     requiresSetup: !hasAnyAdminCredential(),
     authenticated: Boolean(verified),
+    authKind: verified?.authKind || null,
   });
 });
 
@@ -857,6 +1022,148 @@ app.post('/api/auth/logout', (req, res) => {
   }
   clearSessionCookie(req, res);
   return res.json({ ok: true });
+});
+
+// --- Paired Mobile Device Tokens & QR Pairing ---
+app.get('/api/auth/devices', requireAuth, async (req, res) => {
+  try {
+    const netIfaces = await si.networkInterfaces().catch(() => []);
+    const primaryIp = getPrimaryIpAddress(Array.isArray(netIfaces) ? netIfaces : []);
+    const defaultLocalUrl = primaryIp && primaryIp !== '127.0.0.1' ? `http://${primaryIp}:${PORT}` : '';
+    return res.json({
+      devices: deviceStore.list(),
+      suggestedLocalUrl: defaultLocalUrl,
+      hostname: os.hostname(),
+      version: readLocalAppVersion(),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to list paired devices: ${err.message}` });
+  }
+});
+
+app.post('/api/auth/devices', requireAuth, async (req, res) => {
+  try {
+    const { name, localUrl = '', remoteUrl = '' } = req.body || {};
+    const netIfaces = await si.networkInterfaces().catch(() => []);
+    const primaryIp = getPrimaryIpAddress(Array.isArray(netIfaces) ? netIfaces : []);
+    const reqProto = req.protocol === 'https' ? 'https' : 'http';
+    const rawHost = String(req.headers.host || '').trim();
+    const fallbackServerUrl =
+      rawHost ? `${reqProto}://${rawHost}` : primaryIp ? `http://${primaryIp}:${PORT}` : `http://localhost:${PORT}`;
+    const detectedLan =
+      localUrl || (primaryIp && primaryIp !== '127.0.0.1' ? `http://${primaryIp}:${PORT}` : fallbackServerUrl);
+
+    const { device, token } = deviceStore.add(name);
+    const pairingPayload = buildPairingPayload({
+      localUrl: detectedLan,
+      remoteUrl,
+      fallbackServerUrl,
+      token,
+      hostname: os.hostname(),
+      version: readLocalAppVersion(),
+    });
+
+    return res.status(201).json({
+      id: device.id,
+      name: device.name,
+      createdAt: device.createdAt,
+      lastUsedAt: device.lastUsedAt,
+      token,
+      pairingPayload,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/auth/devices/:id', requireAuth, (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id || id.length > 80) {
+    return res.status(400).json({ error: 'Invalid device identifier.' });
+  }
+  const removed = deviceStore.revoke(id);
+  if (!removed) {
+    return res.status(404).json({ error: 'Paired device not found.' });
+  }
+  closeSocketsForDevice(id);
+  return res.json({ ok: true, id });
+});
+
+// --- Push / Alert Webhook Readiness ---
+app.get('/api/notifications', requireAuth, (_req, res) => {
+  return res.json(getNotificationSettings());
+});
+
+app.put('/api/notifications', requireAuth, (req, res) => {
+  try {
+    const current = getNotificationSettings();
+    const body = req.body || {};
+    const nextEvents = { ...current.events };
+    if (body.events && typeof body.events === 'object') {
+      for (const key of ALERT_EVENT_KEYS) {
+        if (typeof body.events[key] === 'boolean') nextEvents[key] = body.events[key];
+      }
+    }
+    const nextThresholds = { ...current.thresholds };
+    if (body.thresholds && typeof body.thresholds === 'object') {
+      const cpu = Number(body.thresholds.cpuTempC);
+      const gpu = Number(body.thresholds.gpuTempC);
+      const disk = Number(body.thresholds.diskUsedPercent);
+      if (Number.isFinite(cpu) && cpu >= 50 && cpu <= 110) nextThresholds.cpuTempC = Math.round(cpu);
+      if (Number.isFinite(gpu) && gpu >= 50 && gpu <= 110) nextThresholds.gpuTempC = Math.round(gpu);
+      if (Number.isFinite(disk) && disk >= 50 && disk <= 99) nextThresholds.diskUsedPercent = Math.round(disk);
+    }
+    const saved = saveNotificationSettings({
+      ...current,
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : current.enabled,
+      events: nextEvents,
+      thresholds: nextThresholds,
+    });
+    return res.json(saved);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/notifications/endpoints', requireAuth, async (req, res) => {
+  try {
+    const { name, url, format = 'json', allowPrivateLan = false } = req.body || {};
+    const record = createEndpointRecord({ name, url, format, allowPrivateLan });
+    await validateWebhookDestination(record.url, { allowPrivateLan: record.allowPrivateLan });
+    const current = getNotificationSettings();
+    const saved = saveNotificationSettings({
+      ...current,
+      endpoints: [record, ...current.endpoints].slice(0, 20),
+    });
+    return res.status(201).json(saved);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/notifications/endpoints/:id', requireAuth, (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const current = getNotificationSettings();
+  const filtered = current.endpoints.filter((e) => e.id !== id);
+  if (filtered.length === current.endpoints.length) {
+    return res.status(404).json({ error: 'Alert endpoint not found.' });
+  }
+  const saved = saveNotificationSettings({ ...current, endpoints: filtered });
+  return res.json(saved);
+});
+
+app.post('/api/notifications/test', requireAuth, async (_req, res) => {
+  const current = getNotificationSettings();
+  if (current.endpoints.length === 0) {
+    return res.status(400).json({ error: 'Register at least one push webhook endpoint first.' });
+  }
+  const result = await emitAlert('test', {
+    title: 'AetherOS Test Alert',
+    message: `Connected to ${os.hostname()} (v${readLocalAppVersion()}) — mobile notifications are working.`,
+    severity: 'info',
+    force: true,
+  });
+  return res.json({ ...result, settings: getNotificationSettings() });
 });
 
 function redactTunnelLogs(lines, knownToken = '') {
@@ -1494,6 +1801,38 @@ app.get('/api/stats', requireAuth, async (req, res) => {
 
     const ipAddress = getPrimaryIpAddress(netIfaces);
 
+    const notifCfg = getNotificationSettings();
+    const cpuTempMain = Math.round(cpuTemp.main || 0);
+    const gpuTempMain = Math.round(gpu?.temperatureC || 0);
+    const diskPercent = Math.round((primaryDisk.use || 0) * 10) / 10;
+    if (cpuTempMain >= notifCfg.thresholds.cpuTempC) {
+      void emitAlert('highTemp', {
+        title: `High CPU Temperature (${cpuTempMain}°C)`,
+        message: `${os.hostname()} CPU reached ${cpuTempMain}°C (threshold ${notifCfg.thresholds.cpuTempC}°C).`,
+        severity: 'warning',
+        cooldownKey: 'highTemp:cpu',
+        metadata: { metric: 'cpuTempC', value: cpuTempMain },
+      });
+    }
+    if (gpu?.available && gpuTempMain >= notifCfg.thresholds.gpuTempC) {
+      void emitAlert('highTemp', {
+        title: `High GPU Temperature (${gpuTempMain}°C)`,
+        message: `${os.hostname()} GPU reached ${gpuTempMain}°C (threshold ${notifCfg.thresholds.gpuTempC}°C).`,
+        severity: 'warning',
+        cooldownKey: 'highTemp:gpu',
+        metadata: { metric: 'gpuTempC', value: gpuTempMain },
+      });
+    }
+    if (diskPercent >= notifCfg.thresholds.diskUsedPercent) {
+      void emitAlert('lowDisk', {
+        title: `Low Disk Space (${diskPercent}% used)`,
+        message: `Volume ${primaryDisk.mount || '/'} on ${os.hostname()} is ${diskPercent}% full.`,
+        severity: 'warning',
+        cooldownKey: `lowDisk:${primaryDisk.mount || '/'}`,
+        metadata: { mount: primaryDisk.mount || '/', percent: diskPercent },
+      });
+    }
+
     res.json({
       hostname: os.hostname(),
       osName: `${osInfo.distro || 'Ubuntu Server'} ${osInfo.release || ''}`.trim(),
@@ -1683,7 +2022,22 @@ app.get('/api/apps', requireAuth, async (req, res) => {
       .filter((item) => item.status === 'fulfilled' && item.value)
       .map((item) => item.value);
 
-    res.json({ apps: groupContainersIntoApps(detailed) });
+    const groupedApps = groupContainersIntoApps(detailed);
+    for (const appItem of groupedApps) {
+      const prevStatus = lastRunningApps.get(appItem.id);
+      if (prevStatus === 'running' && appItem.status !== 'running') {
+        void emitAlert('containerStopped', {
+          title: `${appItem.name} Stopped`,
+          message: `Container "${appItem.name}" on ${os.hostname()} changed from running to ${appItem.status}.`,
+          severity: 'critical',
+          cooldownKey: `containerStopped:${appItem.id}`,
+          metadata: { appId: appItem.id, slug: appItem.slug, status: appItem.status },
+        });
+      }
+      lastRunningApps.set(appItem.id, appItem.status);
+    }
+
+    res.json({ apps: groupedApps });
   } catch (err) {
     res.status(500).json({ error: `Unable to query Docker daemon: ${err.message}` });
   }
@@ -3172,6 +3526,12 @@ app.post('/api/backups/create', requireAuth, async (req, res) => {
       },
     });
   } catch (err) {
+    void emitAlert('backupFailed', {
+      title: 'Backup Failed',
+      message: `Could not create backup for "${req.body?.slug || 'unknown'}": ${err.message}`,
+      severity: 'critical',
+      cooldownKey: `backupFailed:${req.body?.slug || 'unknown'}`,
+    });
     return res.status(500).json({ error: `Backup failed: ${err.message}` });
   }
 });
@@ -3267,7 +3627,7 @@ function readLocalAppVersion() {
   } catch {
     // Ignore unreadable package.json
   }
-  return '1.5.3';
+  return '1.6.0';
 }
 
 function readJustUpdatedMarker() {
@@ -3389,6 +3749,16 @@ app.get('/api/system/version', requireAuth, async (req, res) => {
     const updateAvailable = Boolean(
       latestCommit && (!currentCommit || currentCommit === 'initial' || currentCommit !== latestCommit),
     );
+    if (updateAvailable && latestCommit !== lastUpdateAlertCommit) {
+      lastUpdateAlertCommit = latestCommit;
+      void emitAlert('updateAvailable', {
+        title: 'AetherOS Update Available',
+        message: `${repo} (${branch}) has a newer commit: ${latestMessage}`,
+        severity: 'info',
+        cooldownKey: `updateAvailable:${latestCommit}`,
+        metadata: { repo, branch, latestCommit },
+      });
+    }
 
     return res.json({
       configured: true,
@@ -3500,6 +3870,8 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
             '.admin-hash',
             '--exclude',
             '.sessions.json',
+            '--exclude',
+            '.devices.json',
             '--exclude',
             'app-overrides.json',
             '--exclude',
@@ -4075,6 +4447,7 @@ server.on('upgrade', (request, socket, head) => {
 
 wss.on('connection', (ws, cookieToken = '') => {
   let authenticated = false;
+  let authDeviceId = '';
   let termHandle = null;
   let isPty = false;
 
@@ -4087,6 +4460,10 @@ wss.on('connection', (ws, cookieToken = '') => {
 
   const cleanup = () => {
     clearTimeout(authTimeout);
+    if (authDeviceId) {
+      unregisterDeviceSocket(authDeviceId, ws);
+      authDeviceId = '';
+    }
     if (termHandle) {
       try {
         termHandle.kill();
@@ -4111,13 +4488,18 @@ wss.on('connection', (ws, cookieToken = '') => {
     if (!authenticated) {
       const candidateToken =
         typeof msg?.token === 'string' && msg.token.trim() ? msg.token.trim() : cookieToken;
-      if (msg?.type !== 'auth' || !verifySessionToken(candidateToken, { touch: true })) {
+      const verified = msg?.type === 'auth' ? verifyAnyAuthToken(candidateToken, { touch: true }) : null;
+      if (!verified) {
         ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized terminal session.' }));
         ws.close();
         return;
       }
       clearTimeout(authTimeout);
       authenticated = true;
+      if (verified.authKind === 'device' && verified.deviceId) {
+        authDeviceId = verified.deviceId;
+        registerDeviceSocket(authDeviceId, ws);
+      }
 
       const mode = msg.mode === 'container' ? 'container' : 'host';
       const cols = Math.min(300, Math.max(20, Number(msg.cols) || 96));

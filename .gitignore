@@ -9,6 +9,7 @@ coverage/
 !.env.example
 .admin-hash
 .sessions.json
+.devices.json
 settings.json
 app-overrides.json
 .git-commit

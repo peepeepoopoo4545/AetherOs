@@ -123,6 +123,7 @@ rsync -a --delete \
   --exclude .env \
   --exclude .admin-hash \
   --exclude .sessions.json \
+  --exclude .devices.json \
   --exclude app-overrides.json \
   --exclude settings.json \
   --exclude apps \

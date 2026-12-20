@@ -99,12 +99,12 @@ export function UninstallConfirmModal({
           </div>
         )}
 
-        <div className="mt-6 flex items-center justify-end gap-2.5">
+        <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-end">
           <button
             type="button"
             disabled={isSubmitting}
             onClick={onClose}
-            className="h-9 rounded-full bg-white/[0.11] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-50"
+            className="min-h-[44px] rounded-full bg-white/[0.11] px-5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] disabled:opacity-50 cursor-pointer"
           >
             Cancel
           </button>
@@ -112,7 +112,7 @@ export function UninstallConfirmModal({
             type="button"
             disabled={isSubmitting}
             onClick={() => onConfirm(deleteData)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#FFB4AB] px-4 text-xs font-semibold text-[#690005] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#FFB4AB] px-5 text-xs font-semibold text-[#690005] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             <Trash2 size={13} aria-hidden="true" />
             <span>

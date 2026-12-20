@@ -10,6 +10,7 @@ import { ContainerDrawer } from './components/ContainerDrawer';
 import { DesktopWorkspace } from './components/desktop/DesktopWorkspace';
 import { FileExplorerModal } from './components/FileExplorerModal';
 import { MinimalDashboard } from './components/MinimalDashboard';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PowerConfirmModal } from './components/PowerConfirmModal';
 import { SetupWizard } from './components/SetupWizard';
 import { SettingsTabKey, SystemSettingsModal } from './components/SystemSettingsModal';
@@ -498,6 +499,7 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[var(--ui-bg-base)] text-[var(--md-on-surface)] transition-colors duration-200">
+      <OfflineIndicator />
       <ButtonClickEffects enabled={animationsEnabled} />
       {/* Adaptive Backdrop & Ambient Refraction Blooms */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">

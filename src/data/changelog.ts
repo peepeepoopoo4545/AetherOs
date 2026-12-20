@@ -17,9 +17,53 @@ export interface ReleaseNote {
   entries: ChangelogEntry[];
 }
 
-export const CURRENT_APP_VERSION = '1.5.3';
+export const CURRENT_APP_VERSION = '1.6.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.6.0',
+    releaseDate: '2026-12-20',
+    title: 'Tether — Mobile Pairing, Alerts & PWA Readiness',
+    codename: 'Tether',
+    summary:
+      'AetherOS V1.6.0 "Tether" connects your phone or companion app securely with scannable QR device pairing, revocable hashed tokens, push webhook/ntfy alerts, an installable PWA shell, and touch-friendly mobile controls including a soft-key terminal toolbar.',
+    highlights: [
+      'Scannable QR pairing with customizable Local LAN & Remote Tunnel URLs and revocable device tokens',
+      'Mobile push webhook & ntfy alert hooks for crashes, thermals, disk space, backups, and updates',
+      'Installable PWA manifest, icons, safe offline banner, and mobile-first responsive touch controls',
+      'Mobile Terminal soft-key toolbar (ESC, TAB, CTRL, arrows, Ctrl+C/D, Paste) and font scaling',
+    ],
+    entries: [
+      {
+        category: 'feature',
+        title: 'Paired Device Tokens & QR Code Pairing',
+        description:
+          'Create named, revocable device tokens under Settings → Security and scan a QR code containing your Local LAN URL, Remote Tunnel URL, and one-time token so your companion app connects at home or away without typing passwords.',
+        tag: 'Mobile',
+      },
+      {
+        category: 'security',
+        title: 'Hashed Token Storage & Instant Revocation',
+        description:
+          'Device tokens are generated with 32 bytes of cryptographic randomness, stored strictly as SHA-256 hashes in a 0600 file excluded from updates, verified in constant time, and immediately terminate live REST and WebSocket terminal sessions when revoked.',
+        tag: 'Security',
+      },
+      {
+        category: 'feature',
+        title: 'Push Webhook & ntfy Alert Readiness',
+        description:
+          'Configure push webhooks or ntfy endpoints under Settings → Notifications with event toggles, thermal and disk thresholds, delivery history, and test alerts. Private LAN targets require explicit admin opt-in while cloud metadata addresses stay blocked.',
+        tag: 'Alerts',
+      },
+      {
+        category: 'feature',
+        title: 'Installable PWA & Mobile Soft-Key Terminal',
+        description:
+          'Added a standalone web app manifest, PNG icons, safe static-only service worker, offline indicator, safe-area inset spacing, 44px touch confirmation dialogs, and a mobile terminal toolbar with sticky CTRL, arrow keys, paste, and font sizing.',
+        tag: 'PWA',
+      },
+    ],
+  },
   {
     version: '1.5.3',
     releaseDate: '2026-12-20',

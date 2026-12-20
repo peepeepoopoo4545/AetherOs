@@ -434,3 +434,71 @@ export interface SmbShareListResponse {
   serverIp: string;
   shares: SmbShareItem[];
 }
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface PairingPayload {
+  serverUrl: string;
+  localUrl: string;
+  remoteUrl: string;
+  token: string;
+  name: string;
+  version: string;
+}
+
+export interface PairedDevicesResponse {
+  devices: PairedDevice[];
+  suggestedLocalUrl: string;
+  hostname: string;
+  version: string;
+}
+
+export interface CreatePairedDeviceResponse extends PairedDevice {
+  token: string;
+  pairingPayload: PairingPayload;
+}
+
+export type AlertEventKey =
+  | 'containerStopped'
+  | 'highTemp'
+  | 'lowDisk'
+  | 'backupFailed'
+  | 'updateAvailable';
+
+export interface NotificationEndpoint {
+  id: string;
+  name: string;
+  url: string;
+  format: 'json' | 'ntfy';
+  allowPrivateLan: boolean;
+  createdAt: string;
+}
+
+export interface AlertHistoryEntry {
+  id: string;
+  event: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical';
+  timestamp: string;
+  delivered: number;
+  failed: number;
+}
+
+export interface NotificationSettingsData {
+  enabled: boolean;
+  endpoints: NotificationEndpoint[];
+  events: Record<AlertEventKey, boolean>;
+  thresholds: {
+    cpuTempC: number;
+    gpuTempC: number;
+    diskUsedPercent: number;
+  };
+  history: AlertHistoryEntry[];
+}
+

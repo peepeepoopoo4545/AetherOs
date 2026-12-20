@@ -5,11 +5,13 @@ import {
 } from '../data/appCatalog';
 import { CURRENT_APP_VERSION } from '../data/changelog';
 import {
+  AlertEventKey,
   AppCatalogTemplate,
   AppOverride,
   AuthStatus,
   BackupEntry,
   CloudflareTunnelStatus,
+  CreatePairedDeviceResponse,
   DockerHubResult,
   DrivesResponse,
   FileEntry,
@@ -19,6 +21,10 @@ import {
   InstalledApp,
   MaterialAccentKey,
   NetworkFirewallData,
+  NotificationEndpoint,
+  NotificationSettingsData,
+  PairedDevice,
+  PairedDevicesResponse,
   PortMapping,
   SetupCompletePayload,
   SetupCompleteResponse,
@@ -74,7 +80,7 @@ let mockCommitSha = 'a4f8c219d04b77f8e31099c4d102a5b6f38910e1';
 const MOCK_LATEST_SHA = 'e93b7104c812ab44d7f921088a41e3c51f22b980';
 const LAST_SEEN_VERSION_KEY = 'aetheros-last-seen-version';
 let mockJustUpdated = false;
-let mockPreviousVersion = '1.5.1';
+let mockPreviousVersion = '1.5.3';
 let mockUpdatedAt = '';
 
 function readMockLastSeenVersion(): string {
@@ -612,12 +618,18 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const retryAfterHeader = res.headers.get('Retry-After');
+    const retryAfterSec = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : undefined;
     const err = new Error(
       formatHttpErrorMessage(url, res.status, typeof data.error === 'string' ? data.error : undefined),
     ) as Error & {
       status?: number;
+      retryAfterSec?: number;
     };
     err.status = res.status;
+    if (retryAfterSec && Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+      err.retryAfterSec = retryAfterSec;
+    }
     throw err;
   }
   return data as T;
@@ -2111,7 +2123,7 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'fix(core): unified app dirs, security hardening & desktop polish (v1.5.3)',
+        : 'feat(mobile): QR pairing, push alerts & PWA support (v1.6.0)',
       latestDate: '2026-12-20T12:00:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
       ...whatsNew,
@@ -2144,7 +2156,7 @@ export async function runSystemUpdate(
       onProgress(step);
     }
     mockCommitSha = MOCK_LATEST_SHA;
-    mockPreviousVersion = '1.5.2';
+    mockPreviousVersion = '1.5.3';
     mockJustUpdated = true;
     mockUpdatedAt = new Date().toISOString();
     return last;
@@ -2611,3 +2623,287 @@ export async function triggerSystemAction(
 export function getCatalogTemplates(): AppCatalogTemplate[] {
   return APP_CATALOG;
 }
+
+// --- Paired Mobile Devices & QR Pairing ---
+let mockPairedDevices: PairedDevice[] = [
+  {
+    id: 'dev-sample-iphone',
+    name: 'iPhone 16 Pro',
+    createdAt: '2026-12-18T14:20:00Z',
+    lastUsedAt: '2026-12-20T09:42:00Z',
+  },
+];
+
+function validateMockPairingUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid pairing URL: ${trimmed}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Pairing URL must start with http:// or https://');
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
+function generateMockDeviceToken(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `aether_dev_${hex}`;
+}
+
+export async function fetchPairedDevices(): Promise<PairedDevicesResponse> {
+  if (IS_MOCK_MODE) {
+    return {
+      devices: structuredClone(mockPairedDevices),
+      suggestedLocalUrl: `http://${mockStats.ipAddress}:${mockSettings.general.port || 8080}`,
+      hostname: mockStats.hostname,
+      version: CURRENT_APP_VERSION,
+    };
+  }
+  return apiFetch<PairedDevicesResponse>('/api/auth/devices');
+}
+
+export async function createPairedDevice(params: {
+  name: string;
+  localUrl?: string;
+  remoteUrl?: string;
+}): Promise<CreatePairedDeviceResponse> {
+  const cleanName = params.name.trim().replace(/[^\w\s().-]/g, '').slice(0, 60);
+  if (!cleanName) {
+    throw new Error('Enter a device name (e.g., iPhone 16 or Pixel 9).');
+  }
+  const cleanLocal = validateMockPairingUrl(params.localUrl || '');
+  const cleanRemote = validateMockPairingUrl(params.remoteUrl || '');
+
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 240));
+    const token = generateMockDeviceToken();
+    const device: PairedDevice = {
+      id: `dev-${Math.random().toString(16).slice(2, 10)}`,
+      name: cleanName,
+      createdAt: new Date().toISOString(),
+      lastUsedAt: null,
+    };
+    mockPairedDevices = [device, ...mockPairedDevices];
+    const fallbackLocal =
+      cleanLocal || `http://${mockStats.ipAddress}:${mockSettings.general.port || 8080}`;
+    return {
+      ...device,
+      token,
+      pairingPayload: {
+        serverUrl: cleanRemote || fallbackLocal,
+        localUrl: fallbackLocal,
+        remoteUrl: cleanRemote,
+        token,
+        name: mockStats.hostname,
+        version: CURRENT_APP_VERSION,
+      },
+    };
+  }
+
+  return apiFetch<CreatePairedDeviceResponse>('/api/auth/devices', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: cleanName,
+      localUrl: cleanLocal,
+      remoteUrl: cleanRemote,
+    }),
+  });
+}
+
+export async function revokePairedDevice(id: string): Promise<void> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 180));
+    mockPairedDevices = mockPairedDevices.filter((d) => d.id !== id);
+    return;
+  }
+  await apiFetch(`/api/auth/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// --- Push / Mobile Alert Webhooks ---
+let mockNotifications: NotificationSettingsData = {
+  enabled: true,
+  endpoints: [],
+  events: {
+    containerStopped: true,
+    highTemp: true,
+    lowDisk: true,
+    backupFailed: true,
+    updateAvailable: true,
+  },
+  thresholds: {
+    cpuTempC: 85,
+    gpuTempC: 83,
+    diskUsedPercent: 90,
+  },
+  history: [],
+};
+
+function validateMockWebhookUrl(raw: string, allowPrivateLan: boolean): string {
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Enter a valid webhook URL (http:// or https://).');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Webhook URL must use http:// or https://.');
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    host.startsWith('169.254.') ||
+    host === '0.0.0.0'
+  ) {
+    throw new Error('Blocked unsafe metadata endpoint URL.');
+  }
+  const isPrivateHost =
+    host === 'localhost' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+  if (isPrivateHost && !allowPrivateLan) {
+    throw new Error(
+      'Private or loopback webhook addresses are blocked by default. Enable "Allow Private LAN / Local ntfy" if this is your local server.',
+    );
+  }
+  return parsed.toString();
+}
+
+export async function fetchNotificationSettings(): Promise<NotificationSettingsData> {
+  if (IS_MOCK_MODE) {
+    return structuredClone(mockNotifications);
+  }
+  return apiFetch<NotificationSettingsData>('/api/notifications');
+}
+
+export async function updateNotificationSettings(patch: {
+  enabled?: boolean;
+  events?: Partial<Record<AlertEventKey, boolean>>;
+  thresholds?: Partial<NotificationSettingsData['thresholds']>;
+}): Promise<NotificationSettingsData> {
+  if (IS_MOCK_MODE) {
+    mockNotifications = {
+      ...mockNotifications,
+      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : mockNotifications.enabled,
+      events: {
+        ...mockNotifications.events,
+        ...(patch.events || {}),
+      },
+      thresholds: {
+        ...mockNotifications.thresholds,
+        ...(patch.thresholds || {}),
+      },
+    };
+    return structuredClone(mockNotifications);
+  }
+  return apiFetch<NotificationSettingsData>('/api/notifications', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function addNotificationEndpoint(params: {
+  name: string;
+  url: string;
+  format: 'json' | 'ntfy';
+  allowPrivateLan: boolean;
+}): Promise<NotificationSettingsData> {
+  const safeUrl = validateMockWebhookUrl(params.url, params.allowPrivateLan);
+  const cleanName = params.name.trim().slice(0, 60) || 'Mobile Push Endpoint';
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 200));
+    const entry: NotificationEndpoint = {
+      id: `ep-${Math.random().toString(16).slice(2, 10)}`,
+      name: cleanName,
+      url: safeUrl,
+      format: params.format,
+      allowPrivateLan: params.allowPrivateLan,
+      createdAt: new Date().toISOString(),
+    };
+    mockNotifications = {
+      ...mockNotifications,
+      endpoints: [entry, ...mockNotifications.endpoints].slice(0, 20),
+    };
+    return structuredClone(mockNotifications);
+  }
+  return apiFetch<NotificationSettingsData>('/api/notifications/endpoints', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: cleanName,
+      url: safeUrl,
+      format: params.format,
+      allowPrivateLan: params.allowPrivateLan,
+    }),
+  });
+}
+
+export async function removeNotificationEndpoint(id: string): Promise<NotificationSettingsData> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 150));
+    mockNotifications = {
+      ...mockNotifications,
+      endpoints: mockNotifications.endpoints.filter((e) => e.id !== id),
+    };
+    return structuredClone(mockNotifications);
+  }
+  return apiFetch<NotificationSettingsData>(
+    `/api/notifications/endpoints/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function sendTestNotification(): Promise<{
+  sent: number;
+  failed: number;
+  settings: NotificationSettingsData;
+}> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 320));
+    if (mockNotifications.endpoints.length === 0) {
+      throw new Error('Register at least one push webhook endpoint first.');
+    }
+    const count = mockNotifications.endpoints.length;
+    mockNotifications = {
+      ...mockNotifications,
+      history: [
+        {
+          id: `alt-${Math.random().toString(16).slice(2, 10)}`,
+          event: 'test',
+          title: 'AetherOS Test Alert',
+          message: `Connected to ${mockStats.hostname} (v${CURRENT_APP_VERSION}) — mobile notifications are working (preview mode).`,
+          severity: 'info' as const,
+          timestamp: new Date().toISOString(),
+          delivered: count,
+          failed: 0,
+        },
+        ...mockNotifications.history,
+      ].slice(0, 25),
+    };
+    return {
+      sent: count,
+      failed: 0,
+      settings: structuredClone(mockNotifications),
+    };
+  }
+  return apiFetch<{
+    sent: number;
+    failed: number;
+    settings: NotificationSettingsData;
+  }>('/api/notifications/test', { method: 'POST' });
+}
+
