@@ -8,7 +8,8 @@ export type UiStyleLayout =
   | 'standard'
   | 'bento'
   | 'command'
-  | 'matrix';
+  | 'matrix'
+  | 'desktop';
 
 export interface UiStyleDefinition {
   key: UiStyleKey;
@@ -26,7 +27,7 @@ export interface UiStyleDefinition {
     radius: string;
     glow: string;
     accent?: string;
-    kind: 'minimal-grid' | 'minimal-list' | 'standard' | 'bento' | 'command' | 'matrix';
+    kind: 'minimal-grid' | 'minimal-list' | 'standard' | 'bento' | 'command' | 'matrix' | 'desktop';
   };
 }
 
@@ -193,6 +194,24 @@ export const UI_STYLES: Record<UiStyleKey, UiStyleDefinition> = {
       kind: 'matrix',
     },
   },
+  'aether-desktop': {
+    key: 'aether-desktop',
+    label: 'Aether Desktop (OS Mode)',
+    category: 'advanced',
+    tierLabel: 'OS Mode',
+    layout: 'desktop',
+    description: 'Full-screen browser desktop with live wallpapers, draggable widgets, floating windows, dock, and Ctrl+K Spotlight.',
+    highlights: 'Live wallpapers · Snap-to-grid widgets · Floating windows · Ctrl+K Spotlight',
+    preview: {
+      canvas: 'linear-gradient(135deg, #0b1224 0%, #161d36 52%, #0a0f1c 100%)',
+      card: 'rgba(255, 255, 255, 0.13)',
+      bar: 'rgba(15, 20, 34, 0.78)',
+      border: 'rgba(196, 210, 255, 0.28)',
+      radius: '10px',
+      glow: 'radial-gradient(circle at 25% 25%, rgba(124, 156, 255, 0.45), transparent 55%), radial-gradient(circle at 80% 75%, rgba(98, 224, 198, 0.28), transparent 58%)',
+      kind: 'desktop',
+    },
+  },
 };
 
 export const UI_STYLE_LIST: UiStyleDefinition[] = [
@@ -205,6 +224,7 @@ export const UI_STYLE_LIST: UiStyleDefinition[] = [
   UI_STYLES['bento-studio'],
   UI_STYLES['command-center'],
   UI_STYLES['terminal-ops'],
+  UI_STYLES['aether-desktop'],
 ];
 
 export const UI_STYLE_GROUPS: {

@@ -7,6 +7,7 @@ import {
   EyeOff,
   Gauge,
   Globe,
+  Layers,
   Play,
   Plus,
   RefreshCw,
@@ -531,6 +532,53 @@ export function ContainerDrawer({
 
             {activeTab === 'config' && (
               <div className="space-y-6">
+                {app.stackContainers && app.stackContainers.length > 1 && (
+                  <div className="rounded-2xl border border-white/[0.14] bg-black/30 p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--md-on-surface)]">
+                      <div className="flex items-center gap-2">
+                        <Layers size={14} style={{ color: 'var(--md-primary)' }} aria-hidden="true" />
+                        <span>Stack Services ({app.stackContainers.length})</span>
+                      </div>
+                      <span className="font-mono text-[10px] font-normal text-[#9E9FA8]">
+                        Managed together as {app.slug}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-white/[0.08] rounded-xl border border-white/[0.1] bg-white/[0.03]">
+                      {app.stackContainers.map((svc) => {
+                        const svcRunning = svc.status === 'running';
+                        return (
+                          <div
+                            key={svc.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  svcRunning ? 'bg-[#A6D5B0]' : 'bg-[#FFB4AB]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate font-medium text-[#E4E2E6]">
+                                  {svc.name}
+                                </div>
+                                <div className="truncate font-mono text-[10px] text-[#9E9FA8]">
+                                  {svc.image}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="shrink-0 font-mono text-[10px] tabular-nums text-[#C4C6D0]">
+                              {svcRunning
+                                ? `${svc.cpuPercent.toFixed(1)}% · ${svc.memoryMb} MB`
+                                : svc.status}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Web UI Protocol & Primary Port Override */}
                 <div className="rounded-2xl border border-white/[0.14] bg-black/30 p-4 space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-on-surface)]">

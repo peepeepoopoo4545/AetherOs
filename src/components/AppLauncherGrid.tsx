@@ -67,7 +67,7 @@ export function AppLauncherGrid({
             <span className="font-mono tabular-nums text-white/95">{runningCount}</span> running
             <span aria-hidden="true"> · </span>
             <span className="font-mono tabular-nums text-white/95">{visibleApps.length}</span>{' '}
-            containers
+            {visibleApps.length === 1 ? 'app' : 'apps'}
             <span aria-hidden="true"> · </span>
             <span className="font-mono tabular-nums text-white/95">{gpuCount}</span> GPU accelerated
           </p>
@@ -207,6 +207,17 @@ export function AppLauncherGrid({
                               </span>
                             </>
                           ) : null}
+                          {app.serviceCount && app.serviceCount > 1 ? (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span
+                                title={`${app.serviceCount} services grouped in this stack`}
+                                className="tabular-nums"
+                              >
+                                {app.serviceCount} services
+                              </span>
+                            </>
+                          ) : null}
                         </p>
                       </div>
                     </div>
@@ -215,7 +226,7 @@ export function AppLauncherGrid({
                       <span
                         className={`h-2 w-2 rounded-full ${
                           isRunning
-                            ? 'bg-[#9DE6B0] shadow-[0_0_8px_rgba(157,230,176,0.75)]'
+                            ? 'ui-status-pulse-dot bg-[#9DE6B0] shadow-[0_0_8px_rgba(157,230,176,0.75)]'
                             : 'bg-[#FFABA2] shadow-[0_0_8px_rgba(255,171,162,0.55)]'
                         }`}
                         aria-hidden="true"

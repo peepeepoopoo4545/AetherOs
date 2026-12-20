@@ -74,7 +74,7 @@ let mockCommitSha = 'a4f8c219d04b77f8e31099c4d102a5b6f38910e1';
 const MOCK_LATEST_SHA = 'e93b7104c812ab44d7f921088a41e3c51f22b980';
 const LAST_SEEN_VERSION_KEY = 'aetheros-last-seen-version';
 let mockJustUpdated = false;
-let mockPreviousVersion = '1.4.0';
+let mockPreviousVersion = '1.5.1';
 let mockUpdatedAt = '';
 
 function readMockLastSeenVersion(): string {
@@ -124,6 +124,7 @@ function readInitialMockUiStyle(): UiStyleKey {
       'bento-studio',
       'command-center',
       'terminal-ops',
+      'aether-desktop',
     ];
     if (saved && allowed.includes(saved)) {
       return saved;
@@ -2110,8 +2111,8 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'feat(store): 51-app curated catalog & post-update release notes (v1.5.0)',
-      latestDate: '2026-12-19T18:15:00Z',
+        : 'feat(desktop): Aether Desktop OS Mode, live wallpapers & welcome wizard (v1.5.2)',
+      latestDate: '2026-12-20T12:00:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
       ...whatsNew,
     };
@@ -2143,7 +2144,7 @@ export async function runSystemUpdate(
       onProgress(step);
     }
     mockCommitSha = MOCK_LATEST_SHA;
-    mockPreviousVersion = '1.4.0';
+    mockPreviousVersion = '1.5.1';
     mockJustUpdated = true;
     mockUpdatedAt = new Date().toISOString();
     return last;

@@ -322,3 +322,134 @@ export function extractHostPortBindings(yamlContent) {
   return results;
 }
 
+const INFRA_NAME_REGEX =
+  /(^|[-_])(postgres|postgresql|pgvector|mariadb|mysql|redis|valkey|mongo|mongodb|elasticsearch|opensearch|memcached|broker|db|database|cache|worker|queue|init|migrate|migration)([-_]|$)/i;
+
+const INFRA_IMAGE_REGEX =
+  /(^|\/)(postgres|postgresql|mariadb|mysql|redis|valkey|mongo|elasticsearch|opensearch|memcached|rabbitmq)(:|$|@)/i;
+
+const PRIMARY_SERVICE_SUFFIX_REGEX =
+  /(^|[-_])(server|web|app|frontend|ui|api|main)$/i;
+
+export function isInfraContainer(name = '', serviceName = '', image = '') {
+  const safeName = String(name || '').toLowerCase();
+  const safeService = String(serviceName || '').toLowerCase();
+  const safeImage = String(image || '').toLowerCase();
+  return (
+    INFRA_NAME_REGEX.test(safeName) ||
+    INFRA_NAME_REGEX.test(safeService) ||
+    INFRA_IMAGE_REGEX.test(safeImage)
+  );
+}
+
+export function pickPrimaryContainer(members, projectSlug = '') {
+  if (!Array.isArray(members) || members.length === 0) return null;
+  if (members.length === 1) return members[0];
+
+  const target = String(projectSlug || '').toLowerCase();
+  const score = (m) => {
+    const name = String(m.name || '').toLowerCase();
+    const service = String(m.serviceName || '').toLowerCase();
+    const isInfra = isInfraContainer(name, service, m.image);
+    const hasPorts = Array.isArray(m.ports) && m.ports.length > 0;
+    let pts = 0;
+
+    if (target && name === target) pts += 1000;
+    if (target && service === target) pts += 800;
+    if (target && service === `${target}-server`) pts += 700;
+    if (target && (service === `${target}-web` || service === `${target}-app`)) pts += 650;
+    if (!isInfra && PRIMARY_SERVICE_SUFFIX_REGEX.test(service)) pts += 300;
+    if (!isInfra) pts += 200;
+    if (hasPorts) pts += 150;
+    if (m.gpuEnabled) pts += 50;
+    return pts;
+  };
+
+  return [...members].sort((a, b) => {
+    const diff = score(b) - score(a);
+    if (diff !== 0) return diff;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  })[0];
+}
+
+export function groupContainersIntoApps(containers) {
+  if (!Array.isArray(containers) || containers.length === 0) return [];
+
+  const groups = new Map();
+  for (const item of containers) {
+    if (!item || typeof item !== 'object') continue;
+    const project = String(item.composeProject || '').trim();
+    const key = project ? `project:${project.toLowerCase()}` : `container:${item.id}`;
+    if (!groups.has(key)) {
+      groups.set(key, { project, members: [] });
+    }
+    groups.get(key).members.push(item);
+  }
+
+  const results = [];
+  for (const { project, members } of groups.values()) {
+    if (members.length === 1) {
+      const { composeProject: _cp, serviceName: _sn, ...clean } = members[0];
+      results.push({
+        ...clean,
+        serviceCount: 1,
+      });
+      continue;
+    }
+
+    const projectSlug = project || members[0].slug || members[0].name;
+    const primary = pickPrimaryContainer(members, projectSlug);
+    const { composeProject: _cp, serviceName: _sn, ...cleanPrimary } = primary;
+
+    const displayName =
+      String(primary.name || '').toLowerCase() === String(projectSlug || '').toLowerCase()
+        ? primary.name
+        : projectSlug;
+
+    const anyGpu = members.some((m) => Boolean(m.gpuEnabled));
+    const gpuMember = primary.gpuEnabled
+      ? primary
+      : members.find((m) => Boolean(m.gpuEnabled));
+    const totalCpuPercent = Number(
+      members
+        .reduce((sum, m) => sum + (m.status === 'running' ? Number(m.cpuPercent) || 0 : 0), 0)
+        .toFixed(1),
+    );
+    const totalMemoryMb = Math.round(
+      members.reduce((sum, m) => sum + (m.status === 'running' ? Number(m.memoryMb) || 0 : 0), 0),
+    );
+    const fallbackComposeMember = members.find((m) => m.composeYaml || m.composePath);
+
+    const stackContainers = [...members]
+      .sort((a, b) => {
+        if (a.id === primary.id) return -1;
+        if (b.id === primary.id) return 1;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      })
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        service: m.serviceName || m.name,
+        image: m.image,
+        status: m.status,
+        cpuPercent: m.status === 'running' ? Number(m.cpuPercent) || 0 : 0,
+        memoryMb: m.status === 'running' ? Math.round(Number(m.memoryMb) || 0) : 0,
+      }));
+
+    results.push({
+      ...cleanPrimary,
+      slug: projectSlug,
+      name: displayName,
+      gpuEnabled: anyGpu,
+      gpuMode: gpuMember ? gpuMember.gpuMode : 'none',
+      cpuPercent: totalCpuPercent,
+      memoryMb: totalMemoryMb,
+      composeYaml: cleanPrimary.composeYaml || fallbackComposeMember?.composeYaml || '',
+      composePath: cleanPrimary.composePath || fallbackComposeMember?.composePath || '',
+      serviceCount: members.length,
+      stackContainers,
+    });
+  }
+
+  return results;
+}

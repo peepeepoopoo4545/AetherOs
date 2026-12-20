@@ -13,7 +13,8 @@ export type UiStyleKey =
   | 'nordic'
   | 'bento-studio'
   | 'command-center'
-  | 'terminal-ops';
+  | 'terminal-ops'
+  | 'aether-desktop';
 
 export interface GpuMetrics {
   available: boolean;
@@ -113,6 +114,16 @@ export interface PortConflictInfo {
   kind: 'container' | 'system';
 }
 
+export interface StackServiceSummary {
+  id: string;
+  name: string;
+  service: string;
+  image: string;
+  status: ContainerStatus;
+  cpuPercent: number;
+  memoryMb: number;
+}
+
 export interface InstalledApp {
   id: string;
   slug: string;
@@ -137,6 +148,8 @@ export interface InstalledApp {
   memoryLimitMb?: number | null;
   cpuLimit?: number | null;
   icon?: string;
+  serviceCount?: number;
+  stackContainers?: StackServiceSummary[];
 }
 
 export interface AppCatalogTemplate {

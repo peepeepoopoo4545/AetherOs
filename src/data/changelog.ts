@@ -17,9 +17,111 @@ export interface ReleaseNote {
   entries: ChangelogEntry[];
 }
 
-export const CURRENT_APP_VERSION = '1.5.0';
+export const CURRENT_APP_VERSION = '1.5.2';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.5.2',
+    releaseDate: '2026-12-20',
+    title: 'Aether Desktop (OS Mode), Live Wallpapers & Welcome Wizard',
+    codename: 'Atmosphere',
+    summary:
+      'AetherOS V1.5.2 introduces Aether Desktop (OS Mode)—a full-screen browser desktop with animated live wallpapers, customizable snap-to-grid widgets, floating resizable windows, edge snapping, and a Ctrl+K Spotlight command bar—while keeping every existing UI style one click away.',
+    highlights: [
+      'New selectable Aether Desktop (OS Mode) alongside all 9 classic UI styles',
+      'Live wallpaper engine with animated shaders, video loops, and custom images',
+      'Draggable, resizable floating windows with left/right edge snapping & iframe Web UIs',
+      'Ctrl+K Spotlight command bar and animated First-Time Setup Wizard welcome hero',
+    ],
+    entries: [
+      {
+        category: 'feature',
+        title: 'Aether Desktop (OS Mode)',
+        description:
+          'Switch seamlessly between any classic AetherOS dashboard and a full-screen browser desktop featuring a floating dock, compact top bar, desktop context menu, and persistent window workspace.',
+        tag: 'Desktop',
+      },
+      {
+        category: 'feature',
+        title: 'Live Wallpaper Engine & Customizable Widgets',
+        description:
+          'Choose between built-in animated shader wallpapers (Nebula Flow, Cyber Grid, Deep Space Minimal), looping MP4/WebM videos, or custom uploaded images, plus draggable Telemetry, Storage, Quick Actions, and Pinned App widgets.',
+        tag: 'Personalization',
+      },
+      {
+        category: 'feature',
+        title: 'Floating Windows with Edge Snapping & Spotlight (Ctrl+K)',
+        description:
+          'Open system tools and Docker web UIs inside floating, resizable, edge-snapping windows with Minimize/Maximize/Close and sandboxed iframe embedding, plus a keyboard-navigable Ctrl+K Spotlight command palette.',
+        tag: 'Workspace',
+      },
+      {
+        category: 'improvement',
+        title: 'Animated First-Time Setup Wizard Welcome',
+        description:
+          'Refreshed the initial setup experience with an animated V1.5.2 welcome hero, staggered text entrance, smooth step transitions, and Aether Desktop selection right inside setup.',
+        tag: 'Onboarding',
+      },
+      {
+        category: 'fix',
+        title: 'Multi-Container Stack Grouping',
+        description:
+          'Grouped multi-container Docker Compose stacks like Immich, Nextcloud, and Paperless-ngx into a single dashboard app card with combined metrics, stack-wide controls, and a Stack Services breakdown inside Manage → Config.',
+        tag: 'Docker',
+      },
+    ],
+  },
+  {
+    version: '1.5.1',
+    releaseDate: '2026-12-20',
+    title: 'Fluid Motion, Optical Spotlights & Modal Polish',
+    codename: 'Cascade',
+    summary:
+      'AetherOS v1.5.1 elevates the feel of the entire workspace with expanded animations across cards, menus, tabs, meters, and button clicks—all controllable via the Animations toggle in Settings.',
+    highlights: [
+      'Spring-loaded click ripples & expanding border ring pulse on every button',
+      'Cursor-reactive optical spotlight glow across interactive dashboard cards',
+      'Smooth tab, release-history, filter, and popover menu entrance transitions',
+      'Live breathing pulse on Running dots & subtle shimmer across telemetry bars',
+    ],
+    entries: [
+      {
+        category: 'feature',
+        title: 'Click Ring Pulse & Cursor-Reactive Card Spotlights',
+        description:
+          'Interactive buttons now emit a subtle expanding border ring alongside the tactile ripple, while dashboard cards softly track the pointer with an accent-tinted specular glow.',
+        tag: 'Motion',
+      },
+      {
+        category: 'feature',
+        title: 'Animated Popovers, Tabs & Staggered Lists',
+        description:
+          'Dropdown menus, Settings tabs, What’s New release switches, and filtered changelog cards now transition smoothly with spring easing and staggered reveals.',
+        tag: 'UI',
+      },
+      {
+        category: 'improvement',
+        title: 'Living Telemetry Shimmer & Status Breathing',
+        description:
+          'Running container indicators gently pulse with a soft emerald glow, telemetry meters carry a subtle optical sheen, and icon wells lift playfully on hover.',
+        tag: 'Telemetry',
+      },
+      {
+        category: 'improvement',
+        title: 'Spring Button Press & Reduced-Motion Respect',
+        description:
+          'Refined spring-based press/release curves across controls and switches while ensuring turning off Animations in Settings (or OS reduced motion) disables every effect immediately.',
+        tag: 'Accessibility',
+      },
+      {
+        category: 'fix',
+        title: 'Clean Modal Backdrop & Duplicate Tag Cleanup',
+        description:
+          'Eliminated nested backdrop-filter seams inside frosted modal sheets, stabilized the What’s New modal height between versions, and removed duplicate Security category tags.',
+        tag: 'UI',
+      },
+    ],
+  },
   {
     version: '1.5.0',
     releaseDate: '2026-12-19',

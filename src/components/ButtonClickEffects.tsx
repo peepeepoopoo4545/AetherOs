@@ -7,6 +7,9 @@ interface ButtonClickEffectsProps {
 const INTERACTIVE_SELECTOR =
   'button, [role="button"], [role="switch"], [role="tab"], a[href]';
 
+const SPOTLIGHT_SELECTOR =
+  '.liquid-glass-interactive, article.liquid-glass, main section article';
+
 export function ButtonClickEffects({ enabled }: ButtonClickEffectsProps) {
   useEffect(() => {
     if (!enabled || typeof document === 'undefined' || typeof window === 'undefined') {
@@ -15,11 +18,16 @@ export function ButtonClickEffects({ enabled }: ButtonClickEffectsProps) {
 
     const activeContainers = new Set<HTMLElement>();
     const timers = new Set<number>();
+    let rafId: number | null = null;
+    let pendingPointer: { x: number; y: number; target: Element | null } | null = null;
+
+    const animationsDisabled = () =>
+      document.documentElement.dataset.animations === 'off' ||
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
     const handlePointerDown = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === 'mouse') return;
-      if (document.documentElement.dataset.animations === 'off') return;
-      if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      if (animationsDisabled()) return;
 
       const rawTarget = event.target as Element | null;
       const target = rawTarget?.closest?.(INTERACTIVE_SELECTOR) as HTMLElement | null;
@@ -58,21 +66,64 @@ export function ButtonClickEffects({ enabled }: ButtonClickEffectsProps) {
       document.body.appendChild(container);
       activeContainers.add(container);
 
+      const ring = document.createElement('span');
+      ring.className = 'ui-click-ring';
+      ring.setAttribute('aria-hidden', 'true');
+      ring.style.left = `${rect.left}px`;
+      ring.style.top = `${rect.top}px`;
+      ring.style.width = `${rect.width}px`;
+      ring.style.height = `${rect.height}px`;
+      ring.style.borderRadius = computed.borderRadius;
+      document.body.appendChild(ring);
+      activeContainers.add(ring);
+
       const timer = window.setTimeout(() => {
         container.remove();
+        ring.remove();
         activeContainers.delete(container);
+        activeContainers.delete(ring);
         timers.delete(timer);
       }, 540);
       timers.add(timer);
+    };
+
+    const flushSpotlight = () => {
+      rafId = null;
+      if (!pendingPointer || animationsDisabled()) return;
+      const { x, y, target } = pendingPointer;
+      pendingPointer = null;
+      const card = target?.closest?.(SPOTLIGHT_SELECTOR) as HTMLElement | null;
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--pointer-x', `${x - rect.left}px`);
+      card.style.setProperty('--pointer-y', `${y - rect.top}px`);
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      if (animationsDisabled()) return;
+      pendingPointer = {
+        x: event.clientX,
+        y: event.clientY,
+        target: event.target as Element | null,
+      };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushSpotlight);
+      }
     };
 
     document.addEventListener('pointerdown', handlePointerDown, {
       capture: true,
       passive: true,
     });
+    document.addEventListener('pointermove', handlePointerMove, {
+      passive: true,
+    });
 
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('pointermove', handlePointerMove);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       timers.forEach((t) => window.clearTimeout(t));
       activeContainers.forEach((el) => el.remove());
     };

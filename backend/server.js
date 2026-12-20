@@ -17,6 +17,7 @@ import {
   demuxDockerLogs,
   detectGpuInCompose,
   extractHostVolumePaths,
+  groupContainersIntoApps,
   resolveSafeAppDir,
   sanitizeAppSlug,
   validateContainerId,
@@ -139,6 +140,7 @@ const VALID_UI_STYLES = [
   'bento-studio',
   'command-center',
   'terminal-ops',
+  'aether-desktop',
 ];
 
 function loadJsonFile(filePath, fallback) {
@@ -661,11 +663,13 @@ function extractComposeDir(inspectData) {
     return path.resolve(workingDir);
   }
   if (project) {
-    try {
-      const candidate = resolveSafeAppDir(APPS_BASE_DIR, project);
-      if (fs.existsSync(candidate)) return candidate;
-    } catch {
-      // Ignore invalid project names
+    for (const baseDir of [STACKS_BASE_DIR, APPS_BASE_DIR]) {
+      try {
+        const candidate = resolveSafeAppDir(baseDir, project);
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // Ignore invalid project names
+      }
     }
   }
   return null;
@@ -1567,6 +1571,9 @@ app.get('/api/apps', requireAuth, async (req, res) => {
           ? Math.round((inspect.HostConfig.NanoCpus / 1e9) * 100) / 100
           : null;
 
+        const composeProject = inspect.Config?.Labels?.['com.docker.compose.project'] || '';
+        const serviceName = inspect.Config?.Labels?.['com.docker.compose.service'] || '';
+
         return {
           id: c.Id,
           slug,
@@ -1593,12 +1600,14 @@ app.get('/api/apps', requireAuth, async (req, res) => {
           env,
           composeYaml,
           composePath: composePath || '',
+          composeProject,
+          serviceName,
           logs: [],
         };
       }),
     );
 
-    res.json({ apps: detailed });
+    res.json({ apps: groupContainersIntoApps(detailed) });
   } catch (err) {
     res.status(500).json({ error: `Unable to query Docker daemon: ${err.message}` });
   }
@@ -2179,12 +2188,23 @@ app.post('/api/apps/:id/:action', requireAuth, async (req, res) => {
     const container = docker.getContainer(id);
     let deletedData = false;
 
-    if (action === 'start') {
-      await container.start();
-    } else if (action === 'stop') {
-      await container.stop();
-    } else if (action === 'restart') {
-      await container.restart();
+    if (action === 'start' || action === 'stop' || action === 'restart') {
+      const inspect = await container.inspect();
+      const composeDir = extractComposeDir(inspect);
+      const composePath = findComposeFile(composeDir);
+
+      if (composeDir && composePath) {
+        await execFileAsync('docker', ['compose', '-f', composePath, action], {
+          cwd: composeDir,
+          timeout: 120000,
+        });
+      } else if (action === 'start') {
+        await container.start();
+      } else if (action === 'stop') {
+        await container.stop();
+      } else {
+        await container.restart();
+      }
     } else if (action === 'remove' || action === 'uninstall') {
       const deleteData = Boolean(req.body?.deleteData);
       const inspect = await container.inspect();
@@ -3094,7 +3114,7 @@ function readLocalAppVersion() {
   } catch {
     // Ignore unreadable package.json
   }
-  return '1.5.0';
+  return '1.5.2';
 }
 
 function readJustUpdatedMarker() {

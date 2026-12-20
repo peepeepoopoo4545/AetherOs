@@ -265,6 +265,7 @@ export function WhatsNewModal({
 
           {/* Main Release Content */}
           <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+            <div key={selectedRelease.version} className="ui-tab-panel-in">
             {/* Release Hero Summary */}
             <div className="rounded-2xl border border-white/[0.12] bg-white/[0.045] p-5">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#9E9FA8]">
@@ -344,8 +345,8 @@ export function WhatsNewModal({
                 const Icon = meta.icon;
                 return (
                   <article
-                    key={`${selectedRelease.version}-${entry.title}`}
-                    className="flex items-start gap-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.035] p-4 transition hover:bg-white/[0.06]"
+                    key={`${selectedRelease.version}-${activeFilter}-${entry.title}`}
+                    className="ui-list-item-in flex items-start gap-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.035] p-4 transition hover:bg-white/[0.06]"
                   >
                     <div
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${meta.bgClass} ${meta.colorClass}`}
@@ -379,6 +380,7 @@ export function WhatsNewModal({
                   No entries in this category for v{selectedRelease.version}.
                 </div>
               )}
+            </div>
             </div>
           </div>
         </div>

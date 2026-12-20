@@ -90,9 +90,14 @@ export function TopStatusBar({
       <div className="liquid-glass-bar mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-4 py-2 sm:px-5 lg:flex-nowrap lg:gap-4">
         {/* Zone 1: Brand & Host IP */}
         <div className="flex min-w-0 items-center gap-3">
-          <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-lg">
-            AetherOS
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap sm:text-lg">
+              AetherOS
+            </span>
+            <span className="rounded-md bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-medium text-white/75 whitespace-nowrap">
+              V{appVersion || '1.5.2'}
+            </span>
+          </div>
           <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--md-on-surface-variant)] whitespace-nowrap">
             <span className="font-medium text-white/90">{stats.hostname}</span>
             <span aria-hidden="true">·</span>

@@ -594,6 +594,7 @@ export function SystemSettingsModal({
               </div>
             )}
 
+            <div key={activeTab} className="ui-tab-panel-in">
             {/* TAB 1: GENERAL & APPEARANCE */}
             {activeTab === 'general' && (
               <form onSubmit={handleSaveGeneral} className="space-y-6">
@@ -885,6 +886,55 @@ export function SystemSettingsModal({
                                           borderRadius: '2px',
                                         }}
                                       />
+                                    </div>
+                                  ) : kind === 'desktop' ? (
+                                    <div className="relative flex h-full flex-col justify-between gap-1">
+                                      <div
+                                        className="flex h-2 w-full items-center justify-between rounded-full px-1.5"
+                                        style={{ background: style.preview.bar, border: `1px solid ${style.preview.border}` }}
+                                      >
+                                        <span className="h-1 w-6 rounded-full bg-white/60" />
+                                        <span className="h-1 w-8 rounded-full bg-white/35" />
+                                      </div>
+                                      <div className="relative flex flex-1 items-center gap-1.5">
+                                        <div
+                                          className="flex h-full w-1/3 flex-col justify-center gap-1 p-1"
+                                          style={{
+                                            background: style.preview.card,
+                                            border: `1px solid ${style.preview.border}`,
+                                            borderRadius: '6px',
+                                          }}
+                                        >
+                                          <span className="h-3 w-3 rounded-full border-2 border-white/55" />
+                                          <span className="h-1 w-full rounded bg-white/35" />
+                                        </div>
+                                        <div
+                                          className="flex h-full flex-1 flex-col gap-1 p-1 shadow-lg"
+                                          style={{
+                                            background: 'rgba(15, 21, 35, 0.86)',
+                                            border: `1px solid ${style.preview.border}`,
+                                            borderRadius: '6px',
+                                          }}
+                                        >
+                                          <div className="flex items-center justify-between">
+                                            <span className="h-1 w-8 rounded bg-white/55" />
+                                            <span className="flex gap-0.5">
+                                              <span className="h-1 w-1 rounded-full bg-white/40" />
+                                              <span className="h-1 w-1 rounded-full bg-white/40" />
+                                            </span>
+                                          </div>
+                                          <div className="flex-1 rounded bg-white/10" />
+                                        </div>
+                                      </div>
+                                      <div
+                                        className="mx-auto flex h-2 w-1/2 items-center justify-center gap-1 rounded-full px-1.5"
+                                        style={{ background: style.preview.bar, border: `1px solid ${style.preview.border}` }}
+                                      >
+                                        <span className="h-1 w-1 rounded-full bg-white/75" />
+                                        <span className="h-1 w-1 rounded-full bg-white/55" />
+                                        <span className="h-1 w-1 rounded-full bg-white/75" />
+                                        <span className="h-1 w-1 rounded-full bg-white/55" />
+                                      </div>
                                     </div>
                                   ) : (
                                     <div className="relative flex h-full flex-col gap-1.5">
@@ -1711,7 +1761,7 @@ export function SystemSettingsModal({
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#9E9FA8]">
                       <span className="rounded-md bg-white/[0.08] px-2 py-0.5 text-[#E4E2E6]">
-                        v{appVersion || versionInfo?.appVersion || '1.5.0'}
+                        v{appVersion || versionInfo?.appVersion || '1.5.2'}
                       </span>
                       <span>
                         Commit: {versionInfo?.currentCommit?.slice(0, 12) || 'unknown'}
@@ -1779,6 +1829,7 @@ export function SystemSettingsModal({
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       </div>

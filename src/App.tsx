@@ -7,6 +7,7 @@ import { BottomDock } from './components/BottomDock';
 import { ButtonClickEffects } from './components/ButtonClickEffects';
 import { CommandCenterDashboard } from './components/CommandCenterDashboard';
 import { ContainerDrawer } from './components/ContainerDrawer';
+import { DesktopWorkspace } from './components/desktop/DesktopWorkspace';
 import { FileExplorerModal } from './components/FileExplorerModal';
 import { MinimalDashboard } from './components/MinimalDashboard';
 import { PowerConfirmModal } from './components/PowerConfirmModal';
@@ -513,7 +514,27 @@ export default function App() {
       </div>
 
       {/* Foreground Workspace */}
-      {!(!IS_MOCK_MODE && authStatus.requiresSetup) && (
+      {!(!IS_MOCK_MODE && authStatus.requiresSetup) && uiStyle === 'aether-desktop' && (
+        <DesktopWorkspace
+          stats={stats}
+          apps={apps}
+          appVersion={whatsNewState.appVersion}
+          uiStyle={uiStyle}
+          isMockMode={IS_MOCK_MODE}
+          onChangeUiStyle={handleChangeUiStyle}
+          onOpenStore={() => setStoreOpen(true)}
+          onOpenFiles={() => setFilesOpen(true)}
+          onOpenSettingsTab={openSettingsTab}
+          onOpenHostTerminal={() => setTerminalState({ open: true, mode: 'host' })}
+          onManageApp={(app) => setSelectedAppId(app.id)}
+          onContainerAction={async (appId, action) => {
+            await handleContainerAction(appId, action);
+          }}
+          onBackupApp={handleBackupApp}
+        />
+      )}
+
+      {!(!IS_MOCK_MODE && authStatus.requiresSetup) && uiStyle !== 'aether-desktop' && (
       <div className="relative z-10 flex min-h-screen flex-col">
         <TopStatusBar
           stats={stats}

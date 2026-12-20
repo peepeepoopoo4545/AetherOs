@@ -346,9 +346,14 @@ export function SetupWizard({
                 <Server className="h-5 w-5" />
               </div>
               <div>
-                <p className="font-display text-base font-semibold tracking-tight text-[#E4E2E6]">
-                  AetherOS
-                </p>
+                <div className="flex items-center gap-2">
+                  <p className="font-display text-base font-semibold tracking-tight text-[#E4E2E6]">
+                    AetherOS
+                  </p>
+                  <span className="rounded-md bg-[var(--md-primary-container)]/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--md-on-primary-container)]">
+                    V1.5.2
+                  </span>
+                </div>
                 <p className="text-[11px] text-[#9E9FA8]">
                   {isPreview ? 'Setup Wizard Preview' : 'Initial Server Configuration'}
                 </p>
@@ -416,29 +421,36 @@ export function SetupWizard({
                 </div>
               )}
 
-              {/* STEP 1 — WELCOME & INTRO TO AETHEROS */}
+              {/* STEP 1 — ANIMATED WELCOME HERO & INTRO TO AETHEROS */}
               {step === 1 && (
-                <div key={1} className="ui-step-in space-y-4">
-                  <div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-secondary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-secondary-container)]">
-                      <Sparkles className="h-3 w-3" />
-                      Step 1 of 5
-                    </span>
-                    <h1
-                      id="setup-wizard-title"
-                      className="mt-2.5 font-display text-2xl font-semibold tracking-tight text-[#E4E2E6] sm:text-3xl"
-                    >
-                      Welcome to AetherOS
-                    </h1>
-                    <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[#9E9FA8]">
-                      Your calm, self-hosted control plane for Ubuntu Server. In the next few steps, we&apos;ll pick your workspace layout, create your admin password, check your GPU drivers, choose where app data lives, and optionally connect remote access.
-                    </p>
+                <div key={1} className="ui-step-in space-y-5">
+                  <div className="relative overflow-hidden rounded-3xl border border-white/[0.12] bg-gradient-to-br from-white/[0.07] via-white/[0.03] to-transparent p-5 sm:p-6">
+                    <div
+                      aria-hidden="true"
+                      className="ui-ambient-bloom pointer-events-none absolute -right-14 -top-14 h-48 w-48 rounded-full blur-[64px]"
+                      style={{ backgroundColor: `${activePalette.primary}45` }}
+                    />
+                    <div className="relative space-y-2.5">
+                      <span className="ui-wizard-welcome-item inline-flex items-center gap-1.5 rounded-full bg-[var(--md-secondary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-secondary-container)]">
+                        <Sparkles className="h-3 w-3" />
+                        Welcome · Step 1 of 5
+                      </span>
+                      <h1
+                        id="setup-wizard-title"
+                        className="ui-wizard-welcome-item font-display text-2xl font-semibold tracking-tight text-[#F4F5FA] sm:text-3xl"
+                      >
+                        Welcome to AetherOS V1.5.2 — Your Personal Server Workspace
+                      </h1>
+                      <p className="ui-wizard-welcome-item max-w-2xl text-sm leading-relaxed text-[#B2B6C4]">
+                        Manage self-hosted apps, storage drives, GPU passthrough, and switch seamlessly between classic dashboards and the new <strong className="text-white">Aether Desktop (OS Mode)</strong>—all in one click.
+                      </p>
+                    </div>
                   </div>
 
                   {/* Quick-start guide grid */}
-                  <div>
+                  <div className="ui-wizard-welcome-item">
                     <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-[#9E9FA8]">
-                      How AetherOS Works
+                      Everything Included in One Place
                     </p>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                       {INTRO_GUIDE_ITEMS.map((item) => {
@@ -446,7 +458,7 @@ export function SetupWizard({
                         return (
                           <div
                             key={item.title}
-                            className="rounded-2xl border border-white/[0.12] bg-white/[0.05] p-3.5"
+                            className="rounded-2xl border border-white/[0.12] bg-white/[0.045] p-3.5 transition hover:border-white/[0.2] hover:bg-white/[0.075]"
                           >
                             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--md-primary-container)]/75 text-[var(--md-on-primary-container)]">
                               <Icon className="h-4 w-4" />
@@ -463,9 +475,9 @@ export function SetupWizard({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.12] bg-white/[0.045] px-4 py-3 text-xs text-[#C4C6D0]">
+                  <div className="ui-wizard-welcome-item flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.12] bg-white/[0.045] px-4 py-3 text-xs text-[#C4C6D0]">
                     <span>
-                      Tip: Use the <strong className="text-[#E4E2E6]">bottom dock</strong> (or sidebar in Command Center) to jump between Overview, Files, App Store, Terminal, Logs, and Settings.
+                      Tip: Choose <strong className="text-[#E4E2E6]">Aether Desktop (OS Mode)</strong> in the next step for live wallpapers, widgets, floating windows, and <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px]">Ctrl+K</kbd> Spotlight.
                     </span>
                     {gpuDrivers?.detected && gpuDrivers.needsInstall && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-primary-container)] px-3 py-1 text-[11px] font-medium text-[var(--md-on-primary-container)]">
@@ -533,38 +545,68 @@ export function SetupWizard({
                                       style={{ background: style.preview.glow }}
                                     />
                                   )}
-                                  <div className="relative flex h-full flex-col justify-between p-1.5">
-                                    <div
-                                      className="h-2 w-2/3 rounded-sm"
-                                      style={{ background: style.preview.bar }}
-                                    />
-                                    <div className="grid grid-cols-3 gap-1">
+                                  {style.preview.kind === 'desktop' ? (
+                                    <div className="relative flex h-full flex-col justify-between p-1.5">
                                       <div
-                                        className="h-4 rounded-sm border"
-                                        style={{
-                                          background: style.preview.card,
-                                          borderColor: style.preview.border,
-                                          borderRadius: style.preview.radius,
-                                        }}
+                                        className="h-1.5 w-full rounded-full"
+                                        style={{ background: style.preview.bar }}
                                       />
-                                      <div
-                                        className="h-4 rounded-sm border"
-                                        style={{
-                                          background: style.preview.card,
-                                          borderColor: style.preview.border,
-                                          borderRadius: style.preview.radius,
-                                        }}
-                                      />
-                                      <div
-                                        className="h-4 rounded-sm border"
-                                        style={{
-                                          background: style.preview.card,
-                                          borderColor: style.preview.border,
-                                          borderRadius: style.preview.radius,
-                                        }}
-                                      />
+                                      <div className="relative my-0.5 flex flex-1 items-center gap-1">
+                                        <div
+                                          className="h-6 w-1/3 rounded border"
+                                          style={{
+                                            background: style.preview.card,
+                                            borderColor: style.preview.border,
+                                          }}
+                                        />
+                                        <div
+                                          className="h-7 flex-1 rounded border shadow-md"
+                                          style={{
+                                            background: 'rgba(18, 24, 38, 0.85)',
+                                            borderColor: style.preview.border,
+                                          }}
+                                        />
+                                      </div>
+                                      <div className="mx-auto flex h-1.5 w-1/2 items-center justify-center gap-0.5 rounded-full bg-white/20">
+                                        <span className="h-1 w-1 rounded-full bg-white/80" />
+                                        <span className="h-1 w-1 rounded-full bg-white/60" />
+                                        <span className="h-1 w-1 rounded-full bg-white/80" />
+                                      </div>
                                     </div>
-                                  </div>
+                                  ) : (
+                                    <div className="relative flex h-full flex-col justify-between p-1.5">
+                                      <div
+                                        className="h-2 w-2/3 rounded-sm"
+                                        style={{ background: style.preview.bar }}
+                                      />
+                                      <div className="grid grid-cols-3 gap-1">
+                                        <div
+                                          className="h-4 rounded-sm border"
+                                          style={{
+                                            background: style.preview.card,
+                                            borderColor: style.preview.border,
+                                            borderRadius: style.preview.radius,
+                                          }}
+                                        />
+                                        <div
+                                          className="h-4 rounded-sm border"
+                                          style={{
+                                            background: style.preview.card,
+                                            borderColor: style.preview.border,
+                                            borderRadius: style.preview.radius,
+                                          }}
+                                        />
+                                        <div
+                                          className="h-4 rounded-sm border"
+                                          style={{
+                                            background: style.preview.card,
+                                            borderColor: style.preview.border,
+                                            borderRadius: style.preview.radius,
+                                          }}
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
                                   {active && (
                                     <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--md-primary)] text-[var(--md-on-primary)]">
                                       <Check className="h-2.5 w-2.5" />
