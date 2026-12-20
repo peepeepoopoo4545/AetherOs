@@ -152,9 +152,11 @@ fi
 
 cd "${INSTALL_DIR}"
 if command -v bun >/dev/null 2>&1 && [[ -f "${INSTALL_DIR}/bun.lock" ]]; then
-  bun install --frozen-lockfile || npm install --legacy-peer-deps
+  bun install --frozen-lockfile || npm install || npm install --legacy-peer-deps
+elif [[ -f "${INSTALL_DIR}/package-lock.json" ]]; then
+  npm ci || npm install --legacy-peer-deps
 else
-  npm install --legacy-peer-deps
+  npm install || npm install --legacy-peer-deps
 fi
 if [[ -f "${INSTALL_DIR}/backend/package.json" ]]; then
   npm install --prefix "${INSTALL_DIR}/backend" --omit=dev --no-audit --no-fund
@@ -204,8 +206,7 @@ cat > "${SERVICE_FILE}" <<EOF
 [Unit]
 Description=AetherOS Web Server Operating System
 After=network-online.target docker.service
-Requires=docker.service
-Wants=network-online.target
+Wants=network-online.target docker.service
 
 [Service]
 Type=simple

@@ -35,6 +35,11 @@ test('isCriticalSystemPath protects root, OS subdirectories, and server internal
   assert.equal(isCriticalSystemPath('/mnt/pool/movies/clip.mkv'), false);
   assert.equal(isCriticalSystemPath('/opt/server-os/apps/jellyfin'), false);
   assert.equal(isCriticalSystemPath('/opt/server-os/backups/test.tar.gz'), false);
+  assert.equal(isCriticalSystemPath('/opt/aetheros'), true);
+  assert.equal(isCriticalSystemPath('/opt/aetheros/secret'), true);
+  assert.equal(isCriticalSystemPath('/opt/aetheros/apps/jellyfin'), false);
+  assert.equal(isCriticalSystemPath('/opt/aetheros/stacks/jellyfin'), false);
+  assert.equal(isCriticalSystemPath('/opt/aetheros/appdata/jellyfin'), false);
   assert.equal(isCriticalSystemPath('/home/ubuntu/notes.txt'), false);
 });
 

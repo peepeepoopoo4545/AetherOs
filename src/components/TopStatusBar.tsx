@@ -11,6 +11,7 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react';
+import { CURRENT_APP_VERSION } from '../data/changelog';
 import { SystemStats, SystemVersionInfo } from '../types/serverOs';
 import { formatNetworkSpeed, formatUptime } from '../utils/telemetryFormat';
 
@@ -95,7 +96,7 @@ export function TopStatusBar({
               AetherOS
             </span>
             <span className="rounded-md bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-medium text-white/75 whitespace-nowrap">
-              V{appVersion || '1.5.2'}
+              V{appVersion || CURRENT_APP_VERSION}
             </span>
           </div>
           <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--md-on-surface-variant)] whitespace-nowrap">

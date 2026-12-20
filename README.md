@@ -24,8 +24,9 @@ bun run dev   # starts Vite on http://localhost:3000 (mock mode enabled in dev)
 | `VITE_MOCK_MODE` | Use in-browser mock state (`true` for preview, `false` for live Ubuntu backend) | `true` in dev, `false` in production builds |
 | `PORT` | Backend HTTP/WebSocket port | `8080` |
 | `ADMIN_PASSWORD` | Optional bootstrap password; cleared automatically once hashed into `.admin-hash` | `""` (triggers First-Time Setup Wizard) |
-| `APPS_BASE_DIR` | Directory where per-app Compose stacks and volumes are stored | `/opt/server-os/apps` |
+| `APPS_BASE_DIR` | Primary directory where per-app Compose stacks and data are stored | `/opt/server-os/apps` |
 | `BACKUP_BASE_DIR` | Directory for timestamped `.tar.gz` app backups | `/opt/server-os/backups` |
+| `TRUST_PROXY` | Optional Express trust-proxy setting when running behind a reverse proxy (e.g. `1` or `loopback`) | `false` |
 | `GITHUB_REPO` | Optional `owner/repo` used by the built-in update checker | `""` |
 | `GITHUB_BRANCH` | Branch tracked by the built-in update checker | `main` |
 
@@ -37,7 +38,7 @@ Run the automated installer on Ubuntu Server:
 sudo bash install.sh
 ```
 
-On fresh installs, open `http://<server-ip>:8080` to complete the 4-step Setup Wizard (accent color, hostname & admin password, storage/GPU defaults, optional Cloudflare Tunnel). Re-running `install.sh` preserves `apps/`, `.admin-hash`, `.sessions.json`, `.git-commit`, and `.env`.
+On fresh installs, open `http://<server-ip>:8080` to complete the 5-step Setup Wizard (welcome tour, UI style & accent color, hostname & admin password, storage/GPU setup, optional Cloudflare Tunnel). Re-running `install.sh` preserves `apps/`, `backups/`, `.admin-hash`, `.sessions.json`, `.git-commit`, and `.env`.
 
 ### Backend Privilege Model
 

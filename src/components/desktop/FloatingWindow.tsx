@@ -1,5 +1,5 @@
 import { ExternalLink, Maximize2, Minimize2, Minus, X } from 'lucide-react';
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   clampWindowRect,
   computeSnappedRect,
@@ -54,6 +54,7 @@ export function FloatingWindow({
     startY: number;
     origin: WindowRect;
   } | null>(null);
+  const [isInteracting, setIsInteracting] = useState(false);
 
   useEffect(() => {
     const handleMove = (e: PointerEvent) => {
@@ -108,6 +109,7 @@ export function FloatingWindow({
       const state = dragRef.current;
       if (!state) return;
       dragRef.current = null;
+      setIsInteracting(false);
       if (state.kind === 'move') {
         const edge = detectSnapEdge(e.clientX, window.innerWidth);
         onSnapPreview(null);
@@ -145,6 +147,7 @@ export function FloatingWindow({
       startY: e.clientY,
       origin: rect,
     };
+    setIsInteracting(true);
   };
 
   const startResize =
@@ -159,6 +162,7 @@ export function FloatingWindow({
         startY: e.clientY,
         origin: rect,
       };
+      setIsInteracting(true);
     };
 
   const windowStyle: React.CSSProperties = isMaximized
@@ -194,7 +198,10 @@ export function FloatingWindow({
       {/* Window Title Bar */}
       <div
         onPointerDown={startMove}
-        onDoubleClick={() => onToggleMaximize(id)}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, a')) return;
+          onToggleMaximize(id);
+        }}
         className={`flex h-10 shrink-0 select-none items-center justify-between gap-2 border-b px-3 ${
           isMaximized ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
         } ${
@@ -255,7 +262,13 @@ export function FloatingWindow({
       </div>
 
       {/* Window Content */}
-      <div className="relative min-h-0 flex-1 overflow-auto">{children}</div>
+      <div
+        className={`relative min-h-0 flex-1 overflow-auto ${
+          isInteracting ? 'pointer-events-none select-none' : ''
+        }`}
+      >
+        {children}
+      </div>
 
       {/* Resize Handles */}
       {!isMaximized && (

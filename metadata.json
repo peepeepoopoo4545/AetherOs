@@ -2,5 +2,5 @@
   "name": "AetherOS — Server Control Workspace",
   "description": "Dark-mode self-hosted server operating system interface with live telemetry, Docker app orchestration, per-app GPU passthrough, and automated Ubuntu deployment.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

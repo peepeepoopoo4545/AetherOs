@@ -17,9 +17,53 @@ export interface ReleaseNote {
   entries: ChangelogEntry[];
 }
 
-export const CURRENT_APP_VERSION = '1.5.2';
+export const CURRENT_APP_VERSION = '1.5.3';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.5.3',
+    releaseDate: '2026-12-20',
+    title: 'Clear Skies — Reliability, Security & Desktop Polish',
+    codename: 'Clear Skies',
+    summary:
+      'AetherOS V1.5.3 "Clear Skies" unifies app directories across install, backup, restore, and uninstall; prevents GPU driver installs from interrupting the dashboard; hardens tunnel tokens, backups, updates, and auth modals; and smooths out Aether Desktop interactions.',
+    highlights: [
+      'Unified app directory model across installs, backups, restores, and uninstalls',
+      'Safer GPU driver restarts, streaming Compose working directories, and strict numeric validation',
+      'Hardened sign-in modal stacking, archive validation, tunnel log redaction, and update boot-ID checks',
+      'Working Desktop right-click menu, iframe drag shield, direct Dock Terminal launch, and responsive dock',
+    ],
+    entries: [
+      {
+        category: 'fix',
+        title: 'Unified App Directories & Streaming Compose Working Dir',
+        description:
+          'Standardized installs, backups, restores, and uninstall cleanup around your configured apps directory (while keeping legacy folders supported and guarded), and ensured streaming Compose installs run inside the stack folder.',
+        tag: 'Storage',
+      },
+      {
+        category: 'fix',
+        title: 'Resilient GPU Driver Restarts & Numeric Validation',
+        description:
+          'Decoupled systemd startup dependencies so restarting Docker during GPU driver installation no longer stops AetherOS mid-stream, and added strict finite-number checks for container CPU and memory limits.',
+        tag: 'Reliability',
+      },
+      {
+        category: 'security',
+        title: 'Archive Validation, Token Redaction & Modal Locking',
+        description:
+          'Added pre-extract archive checks on backup restore, redacted Cloudflare Tunnel tokens from status and logs, gated proxy trust behind explicit config, locked concurrent system updates, and guaranteed the sign-in screen always renders above open modals.',
+        tag: 'Security',
+      },
+      {
+        category: 'fix',
+        title: 'Aether Desktop Context Menu, Dock & Drag Polish',
+        description:
+          'Fixed Desktop right-click menu actions, prevented embedded iframes from intercepting window drags, wired the Dock Terminal straight to the live shell, constrained the Dock width on narrow viewports, and confirmed restarts using server boot IDs.',
+        tag: 'Desktop',
+      },
+    ],
+  },
   {
     version: '1.5.2',
     releaseDate: '2026-12-20',

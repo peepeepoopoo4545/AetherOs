@@ -14,13 +14,16 @@ import { WebSocketServer } from 'ws';
 import {
   applyGpuPassthrough,
   applyPortsToCompose,
+  createDockerLogDemuxer,
   demuxDockerLogs,
   detectGpuInCompose,
   extractHostVolumePaths,
   groupContainersIntoApps,
+  inferPrimaryComposeService,
   resolveSafeAppDir,
   sanitizeAppSlug,
   validateContainerId,
+  validateTarEntries,
 } from './composeHelper.js';
 import {
   buildSafeMountPoint,
@@ -87,6 +90,9 @@ const GIT_COMMIT_FILE = path.resolve(ROOT_DIR, '.git-commit');
 const JUST_UPDATED_FILE = path.resolve(ROOT_DIR, '.just-updated');
 const SMB_CONF_PATH = '/etc/samba/smb.conf';
 const TUNNEL_CONTAINER_NAME = 'aetheros-cloudflared';
+const SERVER_BOOT_ID = crypto.randomUUID();
+let systemUpdateInProgress = false;
+let activeTunnelToken = '';
 
 let sessionSecret =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
@@ -96,7 +102,19 @@ let sessionSecret =
 const docker = new Docker({ socketPath: process.env.DOCKER_SOCKET || '/var/run/docker.sock' });
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+const rawTrustProxy = String(process.env.TRUST_PROXY || '').trim();
+if (rawTrustProxy && rawTrustProxy.toLowerCase() !== 'false' && rawTrustProxy !== '0') {
+  app.set(
+    'trust proxy',
+    rawTrustProxy.toLowerCase() === 'true'
+      ? true
+      : /^\d+$/.test(rawTrustProxy)
+        ? Number(rawTrustProxy)
+        : rawTrustProxy,
+  );
+} else {
+  app.set('trust proxy', false);
+}
 const jsonSmallParser = express.json({ limit: '2mb' });
 const jsonUploadParser = express.json({ limit: '50mb' });
 app.use((req, res, next) => {
@@ -210,6 +228,8 @@ const loginAttempts = new Map();
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_BASE_LOCK_MS = 30 * 1000;
 const LOGIN_MAX_LOCK_MS = 15 * 60 * 1000;
+const LOGIN_CLEAN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ENTRIES = 5000;
 
 function loadPersistedSessions() {
   try {
@@ -259,23 +279,55 @@ function getClientIp(req) {
   return String(req.ip || req.socket?.remoteAddress || 'unknown');
 }
 
+function pruneLoginAttempts(now = Date.now()) {
+  for (const [ip, rec] of loginAttempts.entries()) {
+    const expiredLock = rec.lockedUntil && rec.lockedUntil <= now;
+    const staleFailure = !rec.lockedUntil && now - (rec.lastFailureAt || 0) > LOGIN_CLEAN_WINDOW_MS;
+    if (expiredLock && now - rec.lockedUntil > LOGIN_CLEAN_WINDOW_MS) {
+      loginAttempts.delete(ip);
+    } else if (staleFailure) {
+      loginAttempts.delete(ip);
+    }
+  }
+  if (loginAttempts.size > LOGIN_MAX_ENTRIES) {
+    const excess = loginAttempts.size - LOGIN_MAX_ENTRIES;
+    let removed = 0;
+    for (const key of loginAttempts.keys()) {
+      loginAttempts.delete(key);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
+}
+
 function checkLoginThrottle(ip) {
+  const now = Date.now();
   const rec = loginAttempts.get(ip);
   if (!rec) return { blocked: false, retryAfterSec: 0 };
-  const now = Date.now();
   if (rec.lockedUntil && rec.lockedUntil > now) {
     return { blocked: true, retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) };
   }
   if (rec.lockedUntil && rec.lockedUntil <= now) {
-    rec.lockedUntil = 0;
+    loginAttempts.delete(ip);
+    return { blocked: false, retryAfterSec: 0 };
+  }
+  if (now - (rec.lastFailureAt || 0) > LOGIN_CLEAN_WINDOW_MS) {
+    loginAttempts.delete(ip);
   }
   return { blocked: false, retryAfterSec: 0 };
 }
 
 function recordLoginFailure(ip) {
   const now = Date.now();
-  const rec = loginAttempts.get(ip) || { failures: 0, lockedUntil: 0 };
+  pruneLoginAttempts(now);
+  const existing = loginAttempts.get(ip);
+  const shouldReset =
+    !existing ||
+    (existing.lockedUntil && existing.lockedUntil <= now) ||
+    now - (existing.lastFailureAt || 0) > LOGIN_CLEAN_WINDOW_MS;
+  const rec = shouldReset ? { failures: 0, lockedUntil: 0, lastFailureAt: now } : existing;
   rec.failures += 1;
+  rec.lastFailureAt = now;
   if (rec.failures >= LOGIN_MAX_FAILURES) {
     const exponent = Math.min(6, rec.failures - LOGIN_MAX_FAILURES);
     const lockMs = Math.min(LOGIN_MAX_LOCK_MS, LOGIN_BASE_LOCK_MS * Math.pow(2, exponent));
@@ -663,7 +715,7 @@ function extractComposeDir(inspectData) {
     return path.resolve(workingDir);
   }
   if (project) {
-    for (const baseDir of [STACKS_BASE_DIR, APPS_BASE_DIR]) {
+    for (const baseDir of [APPS_BASE_DIR, STACKS_BASE_DIR]) {
       try {
         const candidate = resolveSafeAppDir(baseDir, project);
         if (fs.existsSync(candidate)) return candidate;
@@ -728,7 +780,7 @@ async function fetchLiveContainerStatsMap() {
 
 // --- Public Auth & Health Endpoints ---
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: 'live', uptime: process.uptime() });
+  res.json({ ok: true, mode: 'live', bootId: SERVER_BOOT_ID, uptime: process.uptime() });
 });
 
 app.get('/api/auth/status', (req, res) => {
@@ -807,16 +859,22 @@ app.post('/api/auth/logout', (req, res) => {
   return res.json({ ok: true });
 });
 
-async function startCloudflareTunnelContainer(token) {
-  // Remove existing container if present
-  try {
-    const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
-    await existing.remove({ force: true });
-  } catch {
-    // Container did not exist
-  }
+function redactTunnelLogs(lines, knownToken = '') {
+  const tokenCandidates = [knownToken, activeTunnelToken].filter(
+    (t) => typeof t === 'string' && t.length >= 8,
+  );
+  return (lines || []).map((raw) => {
+    let line = String(raw || '');
+    for (const tok of tokenCandidates) {
+      line = line.replaceAll(tok, '[REDACTED]');
+    }
+    line = line.replace(/(TUNNEL_TOKEN=)[^\s"']+/gi, '$1[REDACTED]');
+    return line;
+  });
+}
 
-  // Ensure cloudflare/cloudflared:latest image exists locally
+async function startCloudflareTunnelContainer(token) {
+  // Ensure cloudflare/cloudflared:latest image exists locally BEFORE removing any working container
   try {
     await docker.getImage('cloudflare/cloudflared:latest').inspect();
   } catch {
@@ -847,6 +905,14 @@ async function startCloudflareTunnelContainer(token) {
     }
   }
 
+  // Remove existing container only after the replacement image is verified ready
+  try {
+    const existing = docker.getContainer(TUNNEL_CONTAINER_NAME);
+    await existing.remove({ force: true });
+  } catch {
+    // Container did not exist
+  }
+
   const created = await docker.createContainer({
     name: TUNNEL_CONTAINER_NAME,
     Image: 'cloudflare/cloudflared:latest',
@@ -857,6 +923,7 @@ async function startCloudflareTunnelContainer(token) {
       RestartPolicy: { Name: 'unless-stopped' },
     },
   });
+  activeTunnelToken = token;
   await created.start();
 
   // Give cloudflared a moment to validate the token and report initial status
@@ -871,7 +938,7 @@ async function startCloudflareTunnelContainer(token) {
   }
   try {
     const raw = await created.logs({ stdout: true, stderr: true, tail: 50, timestamps: true });
-    logs = demuxDockerLogs(raw).map((line) => line.replaceAll(token, '[REDACTED]'));
+    logs = redactTunnelLogs(demuxDockerLogs(raw), token);
   } catch {
     logs = [];
   }
@@ -1027,10 +1094,11 @@ async function detectGpuDriverStatus() {
   };
 }
 
-function runCommandStreaming(cmd, args, { env, onLine }) {
+function runCommandStreaming(cmd, args, { env, cwd, onLine }) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       shell: false,
+      cwd: cwd || undefined,
       env: env || process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1415,8 +1483,12 @@ app.get('/api/stats', requireAuth, async (req, res) => {
         use: 0,
       };
 
+    const VIRTUAL_IFACE_RE = /^(lo|docker\d*|br-|veth|virbr|tun|tap|cni|flannel|wg)/i;
     const activeNet =
-      netStats.find((n) => n.operstate === 'up' && n.iface !== 'lo') || netStats[0] || {};
+      netStats.find((n) => n.operstate === 'up' && n.iface && !VIRTUAL_IFACE_RE.test(n.iface)) ||
+      netStats.find((n) => n.operstate === 'up' && n.iface !== 'lo') ||
+      netStats[0] ||
+      {};
     const rxMbps = Math.max(0, Math.round(((activeNet.rx_sec || 0) / (1024 * 1024)) * 100) / 100);
     const txMbps = Math.max(0, Math.round(((activeNet.tx_sec || 0) / (1024 * 1024)) * 100) / 100);
 
@@ -1486,7 +1558,7 @@ app.get('/api/apps', requireAuth, async (req, res) => {
       return rawName !== TUNNEL_CONTAINER_NAME.toLowerCase();
     });
 
-    const detailed = await Promise.all(
+    const settled = await Promise.allSettled(
       visibleContainers.map(async (c) => {
         const containerObj = docker.getContainer(c.Id);
         const inspect = await containerObj.inspect();
@@ -1607,6 +1679,10 @@ app.get('/api/apps', requireAuth, async (req, res) => {
       }),
     );
 
+    const detailed = settled
+      .filter((item) => item.status === 'fulfilled' && item.value)
+      .map((item) => item.value);
+
     res.json({ apps: groupContainersIntoApps(detailed) });
   } catch (err) {
     res.status(500).json({ error: `Unable to query Docker daemon: ${err.message}` });
@@ -1720,8 +1796,7 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     }
 
     const slug = sanitizeAppSlug(appId || name || 'custom-app');
-    const stackDir = resolveSafeAppDir(STACKS_BASE_DIR, slug);
-    const appDataDir = resolveSafeAppDir(APPDATA_BASE_DIR, slug);
+    const stackDir = resolveSafeAppDir(APPS_BASE_DIR, slug);
 
     if (wantsStream) {
       res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -1732,7 +1807,6 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
 
     emit({ step: 'prepare', message: `Preparing stack directory ${stackDir}...` });
     fs.mkdirSync(stackDir, { recursive: true });
-    fs.mkdirSync(appDataDir, { recursive: true });
 
     const hostGpu = await detectHostGpuCapabilities();
     const capabilities = {
@@ -1740,7 +1814,13 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
       hasDri: hostGpu.hasDri,
     };
 
-    const finalYaml = applyGpuPassthrough(composeYaml, Boolean(gpuEnabled), capabilities);
+    const targetServiceName = inferPrimaryComposeService(composeYaml, slug);
+    const finalYaml = applyGpuPassthrough(
+      composeYaml,
+      Boolean(gpuEnabled),
+      capabilities,
+      targetServiceName,
+    );
     const composePath = path.join(stackDir, 'docker-compose.yml');
     fs.writeFileSync(composePath, finalYaml, 'utf8');
     emit({ step: 'compose', message: `Wrote ${composePath}` });
@@ -1756,7 +1836,7 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     if (gpuEnabled && (capabilities.hasNvidia || capabilities.hasDri)) {
       emit({
         step: 'gpu',
-        message: `Enabled GPU passthrough (${capabilities.hasNvidia ? 'NVIDIA runtime' : ''}${capabilities.hasNvidia && capabilities.hasDri ? ' + ' : ''}${capabilities.hasDri ? '/dev/dri' : ''}).`,
+        message: `Enabled GPU passthrough (${capabilities.hasNvidia ? 'NVIDIA runtime' : ''}${capabilities.hasNvidia && capabilities.hasDri ? ' + ' : ''}${capabilities.hasDri ? '/dev/dri' : ''})${targetServiceName ? ` on ${targetServiceName}` : ''}.`,
       });
     }
 
@@ -1766,6 +1846,7 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     if (wantsStream) {
       await runCommandStreaming('docker', ['compose', '-f', composePath, 'up', '-d'], {
         env: process.env,
+        cwd: stackDir,
         onLine: (line) => {
           output += `${line}\n`;
           emit({ step: 'docker', message: line });
@@ -1931,11 +2012,11 @@ app.post('/api/apps/:id/ports', requireAuth, async (req, res) => {
     fs.writeFileSync(composePath, updatedYaml, 'utf8');
 
     try {
-      await execFileAsync(
-        'docker',
-        ['compose', '-f', composePath, 'up', '--no-start', '--force-recreate'],
-        { cwd: composeDir, timeout: 120000 },
-      );
+      const recreateArgs = ['compose', '-f', composePath, 'up', '--no-start', '--force-recreate'];
+      if (serviceName && /^[a-zA-Z0-9._-]+$/.test(serviceName)) {
+        recreateArgs.push(serviceName);
+      }
+      await execFileAsync('docker', recreateArgs, { cwd: composeDir, timeout: 120000 });
     } catch (composeErr) {
       try {
         fs.writeFileSync(composePath, existingYaml, 'utf8');
@@ -1990,20 +2071,32 @@ app.post('/api/apps/:id/resources', requireAuth, async (req, res) => {
     const id = validateContainerId(req.params.id);
     const { memoryLimitMb, cpuLimit } = req.body || {};
 
-    const cleanMem =
-      memoryLimitMb === null || memoryLimitMb === undefined || Number(memoryLimitMb) <= 0
-        ? null
-        : Math.round(Number(memoryLimitMb));
-    const cleanCpu =
-      cpuLimit === null || cpuLimit === undefined || Number(cpuLimit) <= 0
-        ? null
-        : Math.round(Number(cpuLimit) * 100) / 100;
-
-    if (cleanMem !== null && (cleanMem < 64 || cleanMem > 262144)) {
-      return res.status(400).json({ error: 'memoryLimitMb must be between 64 and 262144 MB.' });
+    let cleanMem = null;
+    if (memoryLimitMb !== null && memoryLimitMb !== undefined && memoryLimitMb !== '') {
+      const parsedMem = Number(memoryLimitMb);
+      if (!Number.isFinite(parsedMem)) {
+        return res.status(400).json({ error: 'memoryLimitMb must be a valid finite number.' });
+      }
+      if (parsedMem > 0) {
+        cleanMem = Math.round(parsedMem);
+        if (cleanMem < 64 || cleanMem > 262144) {
+          return res.status(400).json({ error: 'memoryLimitMb must be between 64 and 262144 MB.' });
+        }
+      }
     }
-    if (cleanCpu !== null && (cleanCpu < 0.25 || cleanCpu > 128)) {
-      return res.status(400).json({ error: 'cpuLimit must be between 0.25 and 128 cores.' });
+
+    let cleanCpu = null;
+    if (cpuLimit !== null && cpuLimit !== undefined && cpuLimit !== '') {
+      const parsedCpu = Number(cpuLimit);
+      if (!Number.isFinite(parsedCpu)) {
+        return res.status(400).json({ error: 'cpuLimit must be a valid finite number.' });
+      }
+      if (parsedCpu > 0) {
+        cleanCpu = Math.round(parsedCpu * 100) / 100;
+        if (cleanCpu < 0.25 || cleanCpu > 128) {
+          return res.status(400).json({ error: 'cpuLimit must be between 0.25 and 128 cores.' });
+        }
+      }
     }
 
     const container = docker.getContainer(id);
@@ -2222,9 +2315,28 @@ app.post('/api/apps/:id/:action', requireAuth, async (req, res) => {
         await container.remove({ force: true, v: deleteData });
       }
 
-      if (deleteData && composeDir && isCanonicalPathStrictlyInside(composeDir, APPS_BASE_DIR)) {
-        fs.rmSync(composeDir, { recursive: true, force: true });
-        deletedData = true;
+      if (deleteData && composeDir) {
+        const insideApps = isCanonicalPathStrictlyInside(composeDir, APPS_BASE_DIR);
+        const insideStacks = isCanonicalPathStrictlyInside(composeDir, STACKS_BASE_DIR);
+        if (insideApps || insideStacks) {
+          fs.rmSync(composeDir, { recursive: true, force: true });
+          deletedData = true;
+        }
+        const projectSlug = inspect.Config?.Labels?.['com.docker.compose.project'];
+        if (projectSlug) {
+          try {
+            const legacyDataDir = resolveSafeAppDir(APPDATA_BASE_DIR, projectSlug);
+            if (
+              fs.existsSync(legacyDataDir) &&
+              isCanonicalPathStrictlyInside(legacyDataDir, APPDATA_BASE_DIR)
+            ) {
+              fs.rmSync(legacyDataDir, { recursive: true, force: true });
+              deletedData = true;
+            }
+          } catch {
+            // Ignore invalid project slug
+          }
+        }
       }
     }
 
@@ -2264,16 +2376,29 @@ app.get('/api/apps/:id/logs', requireAuth, async (req, res) => {
       follow: true,
     });
 
-    logStream.on('data', (chunk) => {
-      const lines = demuxDockerLogs(chunk);
-      for (const line of lines) {
+    const demuxer = createDockerLogDemuxer((line) => {
+      if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ line })}\n\n`);
       }
     });
 
+    logStream.on('data', (chunk) => {
+      demuxer.push(chunk);
+    });
+
+    logStream.on('end', () => {
+      demuxer.flush();
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
+
     logStream.on('error', (err) => {
-      res.write(`event: error\ndata: ${JSON.stringify({ error: err.message })}\n\n`);
-      res.end();
+      demuxer.flush();
+      if (!res.writableEnded) {
+        res.write(`event: error\ndata: ${JSON.stringify({ error: err.message })}\n\n`);
+        res.end();
+      }
     });
 
     req.on('close', () => {
@@ -2765,7 +2890,18 @@ app.post('/api/files/upload', requireAuth, (req, res) => {
       return res.status(403).json({ error: 'Cannot write directly inside protected system path.' });
     }
     const buffer = Buffer.from(dataBase64, 'base64');
-    fs.writeFileSync(targetPath, buffer);
+    const tmpPath = path.posix.join(safeDir, `.${safeFile}.tmp.${process.pid}.${Date.now()}`);
+    try {
+      fs.writeFileSync(tmpPath, buffer);
+      fs.renameSync(tmpPath, targetPath);
+    } catch (writeErr) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore temp cleanup error
+      }
+      throw writeErr;
+    }
     return res.json({ ok: true, path: targetPath, size: buffer.length });
   } catch (err) {
     return res.status(500).json({ error: `Upload failed: ${err.message}` });
@@ -2946,7 +3082,7 @@ app.delete('/api/shares/:name', requireAuth, async (req, res) => {
 function resolveBackupDirectory() {
   const settings = getSettings();
   const safeDir = normalizePosixPath(settings.backupDir || DEFAULT_BACKUP_DIR);
-  if (isCriticalSystemPath(safeDir)) {
+  if (isCriticalOrSymlinkProtected(safeDir)) {
     return DEFAULT_BACKUP_DIR;
   }
   return safeDir;
@@ -2983,7 +3119,7 @@ app.post('/api/settings/backups', requireAuth, (req, res) => {
   try {
     const { backupDir } = req.body || {};
     const safeDir = normalizePosixPath(backupDir || DEFAULT_BACKUP_DIR);
-    if (isCriticalSystemPath(safeDir)) {
+    if (isCriticalOrSymlinkProtected(safeDir)) {
       return res.status(403).json({ error: 'Cannot set backup directory to a system path.' });
     }
     fs.mkdirSync(safeDir, { recursive: true });
@@ -2998,8 +3134,14 @@ app.post('/api/backups/create', requireAuth, async (req, res) => {
   try {
     const { slug } = req.body || {};
     const safeSlug = sanitizeAppSlug(slug || '');
-    const appDir = resolveSafeAppDir(APPS_BASE_DIR, safeSlug);
-    if (!fs.existsSync(appDir)) {
+    const primaryDir = resolveSafeAppDir(APPS_BASE_DIR, safeSlug);
+    const legacyStackDir = resolveSafeAppDir(STACKS_BASE_DIR, safeSlug);
+    const sourceBaseDir = fs.existsSync(primaryDir)
+      ? APPS_BASE_DIR
+      : fs.existsSync(legacyStackDir)
+        ? STACKS_BASE_DIR
+        : null;
+    if (!sourceBaseDir) {
       return res.status(404).json({ error: `App data folder not found for "${safeSlug}".` });
     }
 
@@ -3014,7 +3156,7 @@ app.post('/api/backups/create', requireAuth, async (req, res) => {
     const filename = `${safeSlug}-${stamp}.tar.gz`;
     const archivePath = path.join(backupDir, filename);
 
-    await execFileAsync('tar', ['-czf', archivePath, '-C', APPS_BASE_DIR, safeSlug], {
+    await execFileAsync('tar', ['-czf', archivePath, '-C', sourceBaseDir, safeSlug], {
       timeout: 300000,
     });
     const stat = fs.statSync(archivePath);
@@ -3064,10 +3206,21 @@ app.post('/api/backups/restore', requireAuth, async (req, res) => {
       return res.status(404).json({ error: 'Backup archive not found.' });
     }
 
-    fs.mkdirSync(APPS_BASE_DIR, { recursive: true });
-    await execFileAsync('tar', ['-xzf', fullPath, '-C', APPS_BASE_DIR], { timeout: 300000 });
-
     const appSlug = safeName.replace(/-\d{8}-\d{6}\.tar\.gz$/, '').replace(/\.tar\.gz$/, '');
+    const { stdout: archiveListRaw } = await execFileAsync('tar', ['-tzf', fullPath], {
+      timeout: 30000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    validateTarEntries(
+      archiveListRaw.split(/\r?\n/).filter(Boolean),
+      appSlug,
+    );
+
+    fs.mkdirSync(APPS_BASE_DIR, { recursive: true });
+    await execFileAsync('tar', ['--no-same-owner', '--no-same-permissions', '-xzf', fullPath, '-C', APPS_BASE_DIR], {
+      timeout: 300000,
+    });
+
     const appDir = resolveSafeAppDir(APPS_BASE_DIR, appSlug);
     const composePath = findComposeFile(appDir);
     if (composePath) {
@@ -3114,7 +3267,7 @@ function readLocalAppVersion() {
   } catch {
     // Ignore unreadable package.json
   }
-  return '1.5.2';
+  return '1.5.3';
 }
 
 function readJustUpdatedMarker() {
@@ -3254,22 +3407,30 @@ app.get('/api/system/version', requireAuth, async (req, res) => {
 });
 
 app.post('/api/system/update', requireAuth, async (req, res) => {
+  if (systemUpdateInProgress) {
+    return res.status(409).json({ error: 'A system update is already in progress.' });
+  }
+  systemUpdateInProgress = true;
   res.setHeader('Content-Type', 'application/x-ndjson');
   res.setHeader('Cache-Control', 'no-cache');
 
   const emit = (step, message, extra = {}) => {
-    res.write(`${JSON.stringify({ step, message, ...extra })}\n`);
+    if (!res.writableEnded) {
+      res.write(`${JSON.stringify({ step, message, ...extra })}\n`);
+    }
   };
 
   try {
     const settings = getSettings();
-    const rawRepo = settings.githubRepo || process.env.GITHUB_REPO || '';
+    const rawRepo = req.body?.repo || settings.githubRepo || process.env.GITHUB_REPO || '';
     const repo = normalizeGithubRepo(rawRepo);
     if (!repo) {
       emit('error', 'GitHub repository (owner/repo) is not configured in System Settings.', { done: true, error: true });
       return res.end();
     }
-    const branch = validateGithubBranch(settings.githubBranch || process.env.GITHUB_BRANCH || 'main');
+    const branch = validateGithubBranch(
+      req.body?.branch || settings.githubBranch || process.env.GITHUB_BRANCH || 'main',
+    );
 
     const previousVersion = readLocalAppVersion();
     emit('pulling', 'Pulling latest changes from GitHub...');
@@ -3393,11 +3554,35 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
 
     if (newCommit) {
       fs.writeFileSync(GIT_COMMIT_FILE, `${newCommit}\n`, 'utf8');
+    } else if (!fs.existsSync(path.join(ROOT_DIR, '.git'))) {
+      // Fall back to latest local version marker so tarball updates do not stay stuck on "Update available"
+      try {
+        const latestCheck = await fetch(
+          `https://api.github.com/repos/${repo}/commits/${encodeURIComponent(branch)}`,
+          {
+            headers: { 'User-Agent': 'AetherOS-Updater', Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(5000),
+          },
+        );
+        if (latestCheck.ok) {
+          const meta = await latestCheck.json();
+          if (typeof meta.sha === 'string' && meta.sha) {
+            newCommit = meta.sha;
+            fs.writeFileSync(GIT_COMMIT_FILE, `${newCommit}\n`, 'utf8');
+          }
+        }
+      } catch {
+        // Keep existing commit SHA if GitHub API is unreachable
+      }
     }
     const newVersion = readLocalAppVersion();
     writeJustUpdatedMarker(previousVersion, newVersion);
 
-    emit('restarting', 'Restarting AetherOS...', { done: true, newCommit });
+    emit('restarting', 'Restarting AetherOS...', {
+      done: true,
+      newCommit,
+      bootId: SERVER_BOOT_ID,
+    });
     res.end();
 
     setTimeout(() => {
@@ -3411,6 +3596,8 @@ app.post('/api/system/update', requireAuth, async (req, res) => {
   } catch (err) {
     emit('error', `Update failed: ${err.message}`, { done: true, error: true });
     return res.end();
+  } finally {
+    systemUpdateInProgress = false;
   }
 });
 
@@ -3487,6 +3674,19 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
     if (typeof hostname === 'string' && hostname.trim() && hostname.trim() !== os.hostname()) {
       const safeHost = validateHostname(hostname);
       await execFileAsync('hostnamectl', ['set-hostname', safeHost], { timeout: 5000 });
+      try {
+        const hostsPath = '/etc/hosts';
+        if (fs.existsSync(hostsPath)) {
+          const content = fs.readFileSync(hostsPath, 'utf8');
+          const line = `127.0.1.1\t${safeHost}`;
+          const next = /^127\.0\.1\.1\s+.*/m.test(content)
+            ? content.replace(/^127\.0\.1\.1\s+.*/m, line)
+            : `${content.trimEnd()}\n${line}\n`;
+          fs.writeFileSync(hostsPath, next, 'utf8');
+        }
+      } catch {
+        // Ignore /etc/hosts update failures on read-only systems
+      }
     }
 
     if (typeof timezone === 'string' && timezone.trim()) {
@@ -3498,12 +3698,14 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
       }
     }
 
+    let pendingPort = null;
     if (port !== undefined && port !== null && Number(port) !== PORT) {
       const parsedPort = Number(port);
       if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
         return res.status(400).json({ error: 'PORT must be between 1 and 65535.' });
       }
       persistEnvUpdates({ PORT: String(parsedPort) });
+      pendingPort = parsedPort;
       requiresRestart = true;
     }
 
@@ -3524,7 +3726,8 @@ app.post('/api/settings/general', requireAuth, async (req, res) => {
     return res.json({
       ok: true,
       hostname: os.hostname(),
-      port: Number(process.env.PORT) || PORT,
+      port: PORT,
+      ...(pendingPort !== null ? { pendingPort } : {}),
       requiresRestart,
     });
   } catch (err) {
@@ -3707,8 +3910,10 @@ app.get('/api/settings/tunnel', requireAuth, async (_req, res) => {
 
     let logs = [];
     try {
+      const tokenEnv = (inspect.Config?.Env || []).find((e) => e.startsWith('TUNNEL_TOKEN='));
+      const currentToken = tokenEnv ? tokenEnv.slice('TUNNEL_TOKEN='.length) : '';
       const raw = await container.logs({ stdout: true, stderr: true, tail: 50, timestamps: true });
-      logs = demuxDockerLogs(raw);
+      logs = redactTunnelLogs(demuxDockerLogs(raw), currentToken);
     } catch {
       logs = [];
     }
@@ -3849,7 +4054,13 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
-  const urlObj = new URL(request.url || '/', 'http://localhost');
+  let urlObj;
+  try {
+    urlObj = new URL(request.url || '/', 'http://localhost');
+  } catch {
+    socket.destroy();
+    return;
+  }
   if (urlObj.pathname !== '/api/terminal') {
     socket.destroy();
     return;

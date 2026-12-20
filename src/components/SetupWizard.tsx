@@ -26,6 +26,7 @@ import {
   fetchGpuDriverStatus,
   fetchSetupEnvironment,
 } from '../services/serverOsClient';
+import { CURRENT_APP_VERSION } from '../data/changelog';
 import { MATERIAL_ACCENTS } from '../theme/materialYou';
 import { UI_STYLE_GROUPS, UI_STYLES } from '../theme/uiStyles';
 import {
@@ -351,7 +352,7 @@ export function SetupWizard({
                     AetherOS
                   </p>
                   <span className="rounded-md bg-[var(--md-primary-container)]/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--md-on-primary-container)]">
-                    V1.5.2
+                    V{CURRENT_APP_VERSION}
                   </span>
                 </div>
                 <p className="text-[11px] text-[#9E9FA8]">
@@ -439,7 +440,7 @@ export function SetupWizard({
                         id="setup-wizard-title"
                         className="ui-wizard-welcome-item font-display text-2xl font-semibold tracking-tight text-[#F4F5FA] sm:text-3xl"
                       >
-                        Welcome to AetherOS V1.5.2 — Your Personal Server Workspace
+                        Welcome to AetherOS V{CURRENT_APP_VERSION} — Your Personal Server Workspace
                       </h1>
                       <p className="ui-wizard-welcome-item max-w-2xl text-sm leading-relaxed text-[#B2B6C4]">
                         Manage self-hosted apps, storage drives, GPU passthrough, and switch seamlessly between classic dashboards and the new <strong className="text-white">Aether Desktop (OS Mode)</strong>—all in one click.

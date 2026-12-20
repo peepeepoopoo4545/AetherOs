@@ -350,6 +350,7 @@ export interface StreamProgressEvent {
   done?: boolean;
   error?: boolean;
   newCommit?: string;
+  bootId?: string;
 }
 
 export interface SystemSettingsData {

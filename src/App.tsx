@@ -202,6 +202,19 @@ export default function App() {
     saveAppearanceAnimations(enabled).catch(() => {});
   }, []);
 
+  const closeAllWorkspaceModals = useCallback(() => {
+    setSettingsOpen(false);
+    setStoreOpen(false);
+    setFilesOpen(false);
+    setUpdateModalOpen(false);
+    setTerminalState({ open: false, mode: 'host' });
+    setSelectedAppId(null);
+    setPowerAction(null);
+    setWebUiPreviewApp(null);
+    setWhatsNewOpen(false);
+    setSetupPreviewOpen(false);
+  }, []);
+
   const checkUpdates = useCallback(async (repoOverride?: string) => {
     try {
       const info = await fetchSystemVersion(repoOverride);
@@ -252,13 +265,14 @@ export default function App() {
     } catch (err) {
       const status = (err as Error & { status?: number })?.status;
       if (status === 401) {
+        closeAllWorkspaceModals();
         setAuthStatus((prev) => ({ ...prev, authenticated: false }));
         setAuthModalOpen(true);
       } else {
         setApiError(err instanceof Error ? err.message : 'Unable to reach Server OS API.');
       }
     }
-  }, [applySettingsSnapshot, checkUpdates]);
+  }, [applySettingsSnapshot, checkUpdates, closeAllWorkspaceModals]);
 
   // Bootstrap authentication & initial data
   useEffect(() => {
@@ -303,7 +317,7 @@ export default function App() {
       } catch (err) {
         const status = (err as Error & { status?: number })?.status;
         if (status === 401 && !IS_MOCK_MODE) {
-          setSettingsOpen(false);
+          closeAllWorkspaceModals();
           setAuthToken(null);
           setAuthStatus((prev) => ({ ...prev, authenticated: false }));
           setAuthModalOpen(true);
@@ -312,7 +326,7 @@ export default function App() {
       }
     }, 3000);
     return () => window.clearInterval(intervalId);
-  }, [authStatus.authenticated]);
+  }, [authStatus.authenticated, closeAllWorkspaceModals]);
 
   // Background GitHub auto-update check every 30 minutes
   useEffect(() => {
@@ -325,14 +339,14 @@ export default function App() {
 
   // Auto-Lock Idle Timer
   const handleLockSession = useCallback(() => {
-    setSettingsOpen(false);
+    closeAllWorkspaceModals();
     if (!IS_MOCK_MODE) {
       setAuthToken(null);
       setAuthStatus((prev) => ({ ...prev, authenticated: false }));
       void logoutAdmin();
     }
     setAuthModalOpen(true);
-  }, []);
+  }, [closeAllWorkspaceModals]);
 
   useEffect(() => {
     if (!autoLockMinutes || autoLockMinutes <= 0) return;
@@ -521,6 +535,20 @@ export default function App() {
           appVersion={whatsNewState.appVersion}
           uiStyle={uiStyle}
           isMockMode={IS_MOCK_MODE}
+          disableShortcuts={
+            authModalOpen ||
+            (!IS_MOCK_MODE && !authStatus.authenticated) ||
+            settingsOpen ||
+            storeOpen ||
+            filesOpen ||
+            updateModalOpen ||
+            terminalState.open ||
+            Boolean(selectedAppId) ||
+            Boolean(powerAction) ||
+            Boolean(webUiPreviewApp) ||
+            whatsNewOpen ||
+            setupPreviewOpen
+          }
           onChangeUiStyle={handleChangeUiStyle}
           onOpenStore={() => setStoreOpen(true)}
           onOpenFiles={() => setFilesOpen(true)}

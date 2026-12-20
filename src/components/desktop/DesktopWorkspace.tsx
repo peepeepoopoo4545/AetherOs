@@ -45,6 +45,7 @@ interface DesktopWorkspaceProps {
   appVersion: string;
   uiStyle: UiStyleKey;
   isMockMode: boolean;
+  disableShortcuts?: boolean;
   onChangeUiStyle: (next: UiStyleKey) => void;
   onOpenStore: () => void;
   onOpenFiles: () => void;
@@ -78,6 +79,7 @@ export function DesktopWorkspace({
   appVersion,
   uiStyle,
   isMockMode,
+  disableShortcuts = false,
   onChangeUiStyle,
   onOpenStore,
   onOpenFiles,
@@ -98,31 +100,56 @@ export function DesktopWorkspace({
   const [toast, setToast] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const zCounterRef = useRef(120);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const windowsRef = useRef<DesktopWindowInstance[]>(windows);
+  windowsRef.current = windows;
 
   useEffect(() => {
     saveDesktopState(desktopState);
   }, [desktopState]);
 
   useEffect(() => {
-    fetchDrives()
-      .then((res) => {
-        if (Array.isArray(res?.mounted)) setDrives(res.mounted);
-      })
-      .catch(() => {});
-    fetchTunnelStatus()
-      .then((res) => setTunnelActive(res?.status === 'connected'))
-      .catch(() => {});
+    const refreshDesktopMeta = () => {
+      fetchDrives()
+        .then((res) => {
+          if (Array.isArray(res?.mounted)) setDrives(res.mounted);
+        })
+        .catch(() => {});
+      fetchTunnelStatus()
+        .then((res) => setTunnelActive(res?.status === 'connected'))
+        .catch(() => {});
+    };
+    refreshDesktopMeta();
+    const intervalId = window.setInterval(refreshDesktopMeta, 30_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast(message);
-    window.setTimeout(() => {
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
   }, []);
 
   // Global Ctrl+K / Cmd+K Spotlight shortcut
   useEffect(() => {
+    if (disableShortcuts) {
+      setSpotlightOpen(false);
+      return;
+    }
     const handleKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -131,11 +158,16 @@ export function DesktopWorkspace({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, []);
+  }, [disableShortcuts]);
 
   useEffect(() => {
     if (!contextMenu) return;
-    const close = () => setContextMenu(null);
+    const close = (e: MouseEvent) => {
+      if (contextMenuRef.current && contextMenuRef.current.contains(e.target as Node)) {
+        return;
+      }
+      setContextMenu(null);
+    };
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [contextMenu]);
@@ -158,80 +190,92 @@ export function DesktopWorkspace({
 
   const openSystemWindow = useCallback(
     (kind: Exclude<DesktopWindowKind, 'web-app'>) => {
-      setWindows((prev) => {
-        const existing = prev.find((w) => w.kind === kind);
-        const nextZ = bumpZ();
-        if (existing) {
-          setFocusedId(existing.id);
-          return prev.map((w) =>
+      const prev = windowsRef.current;
+      const existing = prev.find((w) => w.kind === kind);
+      const nextZ = bumpZ();
+      if (existing) {
+        setWindows(
+          prev.map((w) =>
             w.id === existing.id ? { ...w, minimized: false, zIndex: nextZ } : w,
-          );
-        }
-        const size = DEFAULT_SIZES[kind];
-        const rect = cascadeWindowPosition(
-          prev.length,
-          window.innerWidth,
-          window.innerHeight,
-          size.w,
-          size.h,
+          ),
         );
-        const id = `win-${kind}`;
-        setFocusedId(id);
-        return [
-          ...prev,
-          {
-            id,
-            kind,
-            title: WINDOW_TITLES[kind],
-            rect,
-            zIndex: nextZ,
-            minimized: false,
-            maximized: false,
-            snapEdge: null,
-          },
-        ];
-      });
+        setFocusedId(existing.id);
+        return;
+      }
+      const size = DEFAULT_SIZES[kind];
+      const rect = cascadeWindowPosition(
+        prev.length,
+        window.innerWidth,
+        window.innerHeight,
+        size.w,
+        size.h,
+      );
+      const id = `win-${kind}`;
+      setWindows([
+        ...prev,
+        {
+          id,
+          kind,
+          title: WINDOW_TITLES[kind],
+          rect,
+          zIndex: nextZ,
+          minimized: false,
+          maximized: false,
+          snapEdge: null,
+        },
+      ]);
+      setFocusedId(id);
     },
     [bumpZ],
   );
 
   const openWebAppWindow = useCallback(
     (app: InstalledApp) => {
-      setWindows((prev) => {
-        const existing = prev.find((w) => w.kind === 'web-app' && w.appId === app.id);
-        const nextZ = bumpZ();
-        if (existing) {
-          setFocusedId(existing.id);
-          return prev.map((w) =>
-            w.id === existing.id ? { ...w, minimized: false, zIndex: nextZ } : w,
-          );
-        }
-        const size = DEFAULT_SIZES['web-app'];
-        const rect = cascadeWindowPosition(
-          prev.length,
-          window.innerWidth,
-          window.innerHeight,
-          size.w,
-          size.h,
+      const prev = windowsRef.current;
+      const existing = prev.find((w) => w.kind === 'web-app' && w.appId === app.id);
+      const nextZ = bumpZ();
+      if (existing) {
+        setWindows(
+          prev.map((w) =>
+            w.id === existing.id
+              ? {
+                  ...w,
+                  title: app.name,
+                  webUrl: app.webUrl,
+                  minimized: false,
+                  zIndex: nextZ,
+                }
+              : w,
+          ),
         );
-        const id = `win-app-${app.slug}`;
-        setFocusedId(id);
-        return [
-          ...prev,
-          {
-            id,
-            kind: 'web-app',
-            title: app.name,
-            appId: app.id,
-            webUrl: app.webUrl,
-            rect,
-            zIndex: nextZ,
-            minimized: false,
-            maximized: false,
-            snapEdge: null,
-          },
-        ];
-      });
+        setFocusedId(existing.id);
+        return;
+      }
+      const size = DEFAULT_SIZES['web-app'];
+      const rect = cascadeWindowPosition(
+        prev.length,
+        window.innerWidth,
+        window.innerHeight,
+        size.w,
+        size.h,
+      );
+      const id = `win-app-${app.slug}`;
+      setWindows([
+        ...prev,
+        {
+          id,
+          kind: 'web-app',
+          title: app.name,
+          appId: app.id,
+          webUrl: app.webUrl,
+          rect,
+          zIndex: nextZ,
+          minimized: false,
+          maximized: false,
+          snapEdge: null,
+        },
+      ]);
+      setFocusedId(id);
     },
     [bumpZ],
   );
@@ -293,15 +337,7 @@ export function DesktopWorkspace({
   }, [apps, onBackupApp, showToast]);
 
   const handleToggleTunnel = useCallback(() => {
-    setTunnelActive((prev) => {
-      const next = !prev;
-      showToast(
-        next
-          ? 'Open Settings → Cloudflare Tunnel to configure live edge ingress.'
-          : 'Cloudflare Tunnel paused locally (configure in Settings).',
-      );
-      return next;
-    });
+    showToast('Manage live edge ingress in Settings → Cloudflare Tunnel.');
     onOpenSettingsTab('tunnel');
   }, [onOpenSettingsTab, showToast]);
 
@@ -311,14 +347,23 @@ export function DesktopWorkspace({
       showToast('All installed apps are already running.');
       return;
     }
+    let startedCount = 0;
+    let failedCount = 0;
     for (const app of stopped) {
       try {
         await onContainerAction(app.id, 'start');
+        startedCount += 1;
       } catch {
-        // Ignore individual container failures
+        failedCount += 1;
       }
     }
-    showToast(`Started ${stopped.length} stopped app${stopped.length === 1 ? '' : 's'}.`);
+    if (failedCount === 0) {
+      showToast(`Started ${startedCount} stopped app${startedCount === 1 ? '' : 's'}.`);
+    } else if (startedCount > 0) {
+      showToast(`Started ${startedCount} app${startedCount === 1 ? '' : 's'}; ${failedCount} failed.`);
+    } else {
+      showToast(`Failed to start ${failedCount} stopped app${failedCount === 1 ? '' : 's'}.`);
+    }
   }, [apps, onContainerAction, showToast]);
 
   const handleChangeWallpaper = useCallback((next: WallpaperConfig) => {
@@ -635,6 +680,7 @@ export function DesktopWorkspace({
       {/* Right-Click Desktop Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           role="menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           className="liquid-glass-popover fixed z-[10010] w-52 rounded-2xl p-1.5 shadow-2xl"
@@ -706,10 +752,15 @@ export function DesktopWorkspace({
         windows={windows}
         apps={apps}
         onOpenSystemWindow={(kind) => {
+          if (kind === 'terminal') {
+            onOpenHostTerminal();
+            return;
+          }
           if (kind !== 'web-app') openSystemWindow(kind);
         }}
         onOpenStore={onOpenStore}
         onOpenFiles={onOpenFiles}
+        onOpenTerminal={onOpenHostTerminal}
         onOpenApp={(app) =>
           app.status === 'running' && app.webUrl
             ? openWebAppWindow(app)

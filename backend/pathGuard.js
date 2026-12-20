@@ -18,6 +18,7 @@ const CRITICAL_SYSTEM_PATHS = new Set([
   '/opt/server-os/apps',
   '/opt/server-os/backups',
   '/opt/aetheros',
+  '/opt/aetheros/apps',
   '/opt/aetheros/stacks',
   '/opt/aetheros/appdata',
   '/proc',
@@ -54,6 +55,7 @@ const PROTECTED_PREFIXES = [
 const SERVER_OS_ALLOWED_PREFIXES = [
   '/opt/server-os/apps/',
   '/opt/server-os/backups/',
+  '/opt/aetheros/apps/',
   '/opt/aetheros/stacks/',
   '/opt/aetheros/appdata/',
 ];
@@ -70,6 +72,7 @@ const SYSTEM_UNMOUNT_BLOCKLIST = new Set([
   '/home',
   '/opt',
   '/opt/server-os',
+  '/opt/aetheros',
   '/proc',
   '/run',
   '/sys',

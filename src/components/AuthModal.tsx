@@ -67,7 +67,7 @@ export function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-4"
+      className="fixed inset-0 z-[11000] flex items-center justify-center bg-[#05080f]/52 backdrop-blur-md p-4"
     >
       <div className="w-full max-w-md rounded-3xl liquid-glass-sheet p-6 ">
         <div className="flex items-start justify-between gap-3">

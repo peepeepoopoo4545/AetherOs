@@ -6,6 +6,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { CURRENT_APP_VERSION } from '../../data/changelog';
 import { UI_STYLE_LIST } from '../../theme/uiStyles';
 import { SystemStats, UiStyleKey } from '../../types/serverOs';
 
@@ -58,7 +59,7 @@ export function TopBar({
           AetherOS
         </span>
         <span className="rounded-md bg-[var(--md-primary-container)]/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--md-on-primary-container)]">
-          V{appVersion || '1.5.2'}
+          V{appVersion || CURRENT_APP_VERSION}
         </span>
         <span className="hidden truncate text-[11px] text-white/70 sm:inline">
           {stats.hostname}

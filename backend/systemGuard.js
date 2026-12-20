@@ -383,7 +383,7 @@ export function upsertAetherSmbShare(smbConf, share) {
   return cleaned ? `${cleaned}\n\n${block}\n` : `${block}\n`;
 }
 
-function parseMemUnitToMb(rawValue) {
+export function parseMemUnitToMb(rawValue) {
   const match = String(rawValue || '')
     .trim()
     .match(/^([\d.]+)\s*(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB|kB)?$/i);
@@ -391,21 +391,26 @@ function parseMemUnitToMb(rawValue) {
   const num = Number(match[1]);
   if (!Number.isFinite(num)) return 0;
   const unit = (match[2] || 'B').toLowerCase();
+  const mib = 1024 * 1024;
   switch (unit) {
     case 'b':
-      return Math.round(num / (1024 * 1024));
+      return Math.round(num / mib);
     case 'kib':
-    case 'kb':
       return Math.round(num / 1024);
+    case 'kb':
+      return Math.round((num * 1000) / mib);
     case 'mib':
-    case 'mb':
       return Math.round(num);
+    case 'mb':
+      return Math.round((num * 1000 * 1000) / mib);
     case 'gib':
-    case 'gb':
       return Math.round(num * 1024);
+    case 'gb':
+      return Math.round((num * 1000 * 1000 * 1000) / mib);
     case 'tib':
-    case 'tb':
       return Math.round(num * 1024 * 1024);
+    case 'tb':
+      return Math.round((num * 1000 * 1000 * 1000 * 1000) / mib);
     default:
       return Math.round(num);
   }

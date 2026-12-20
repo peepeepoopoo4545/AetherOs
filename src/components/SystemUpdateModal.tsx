@@ -51,9 +51,22 @@ export function SystemUpdateModal({
     const execute = async () => {
       try {
         const info = versionInfoRef.current;
+        let previousBootId: string | undefined;
+        if (!IS_MOCK_MODE) {
+          try {
+            const h = await fetch('/api/health', { cache: 'no-store' });
+            if (h.ok) {
+              const hd = (await h.json().catch(() => null)) as { bootId?: string } | null;
+              if (hd?.bootId) previousBootId = hd.bootId;
+            }
+          } catch {
+            // Fall back to stream event bootId or offline transition check
+          }
+        }
         const last = await runSystemUpdate(
           (ev) => {
             if (cancelled) return;
+            if (ev.bootId) previousBootId = ev.bootId;
             setCurrentStep(ev.step);
             setEvents((prev) => [...prev, ev]);
             if (ev.error || ev.step === 'error') {
@@ -67,7 +80,7 @@ export function SystemUpdateModal({
         if (last?.error || last?.step === 'error') return;
 
         setCurrentStep('restarting');
-        const healthy = await pollHealthUntilReady(60000);
+        const healthy = await pollHealthUntilReady(60000, last?.bootId || previousBootId);
         if (cancelled) return;
         if (!healthy) {
           setFailedMessage('Server restart timed out while waiting for /api/health.');

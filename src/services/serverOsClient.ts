@@ -1994,7 +1994,7 @@ export async function downloadFile(targetPath: string, fileName: string): Promis
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // --- SMB / Samba File Sharing ---
@@ -2111,7 +2111,7 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'feat(desktop): Aether Desktop OS Mode, live wallpapers & welcome wizard (v1.5.2)',
+        : 'fix(core): unified app dirs, security hardening & desktop polish (v1.5.3)',
       latestDate: '2026-12-20T12:00:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
       ...whatsNew,
@@ -2144,7 +2144,7 @@ export async function runSystemUpdate(
       onProgress(step);
     }
     mockCommitSha = MOCK_LATEST_SHA;
-    mockPreviousVersion = '1.5.1';
+    mockPreviousVersion = '1.5.2';
     mockJustUpdated = true;
     mockUpdatedAt = new Date().toISOString();
     return last;
@@ -2153,18 +2153,31 @@ export async function runSystemUpdate(
   return readNdjsonStream('/api/system/update', params || {}, onProgress);
 }
 
-export async function pollHealthUntilReady(timeoutMs = 60000): Promise<boolean> {
+export async function pollHealthUntilReady(
+  timeoutMs = 60000,
+  previousBootId?: string,
+): Promise<boolean> {
   if (IS_MOCK_MODE) {
     await new Promise((r) => setTimeout(r, 450));
     return true;
   }
   const deadline = Date.now() + timeoutMs;
+  let sawOffline = false;
   while (Date.now() < deadline) {
     try {
       const res = await fetch('/api/health', { cache: 'no-store' });
-      if (res.ok) return true;
+      if (res.ok) {
+        const data = (await res.json().catch(() => null)) as { bootId?: string } | null;
+        if (previousBootId) {
+          if (data?.bootId && data.bootId !== previousBootId) return true;
+        } else if (sawOffline) {
+          return true;
+        }
+      } else {
+        sawOffline = true;
+      }
     } catch {
-      // Server still restarting
+      sawOffline = true;
     }
     await new Promise((r) => setTimeout(r, 1200));
   }
@@ -2571,7 +2584,7 @@ export async function downloadAppBackup(filename: string): Promise<void> {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // --- Power & Service Control ---

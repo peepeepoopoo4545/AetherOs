@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { CURRENT_APP_VERSION } from '../data/changelog';
 import {
   changeAdminPassword,
   connectCloudflareTunnel,
@@ -1761,7 +1762,7 @@ export function SystemSettingsModal({
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#9E9FA8]">
                       <span className="rounded-md bg-white/[0.08] px-2 py-0.5 text-[#E4E2E6]">
-                        v{appVersion || versionInfo?.appVersion || '1.5.2'}
+                        v{appVersion || versionInfo?.appVersion || CURRENT_APP_VERSION}
                       </span>
                       <span>
                         Commit: {versionInfo?.currentCommit?.slice(0, 12) || 'unknown'}

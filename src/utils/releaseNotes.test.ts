@@ -9,69 +9,71 @@ import {
   shouldShowWhatsNew,
 } from './releaseNotes';
 
-test('changelog includes current v1.5.2 release at the top with entries and highlights', () => {
-  assert.equal(CURRENT_APP_VERSION, '1.5.2');
-  assert.ok(RELEASE_NOTES.length >= 6);
-  assert.equal(RELEASE_NOTES[0].version, '1.5.2');
+test('changelog includes current v1.5.3 release at the top with entries and highlights', () => {
+  assert.equal(CURRENT_APP_VERSION, '1.5.3');
+  assert.ok(RELEASE_NOTES.length >= 7);
+  assert.equal(RELEASE_NOTES[0].version, '1.5.3');
+  assert.equal(RELEASE_NOTES[0].codename, 'Clear Skies');
   assert.ok(RELEASE_NOTES[0].highlights.length > 0);
   assert.ok(RELEASE_NOTES[0].entries.length > 0);
 });
 
 test('normalizeVersion and parseSemver handle v-prefixes and invalid values', () => {
-  assert.equal(normalizeVersion('v1.5.2'), '1.5.2');
+  assert.equal(normalizeVersion('v1.5.3'), '1.5.3');
   assert.equal(normalizeVersion(' 1.4.0 '), '1.4.0');
-  assert.deepEqual(parseSemver('v1.5.2'), [1, 5, 2]);
+  assert.deepEqual(parseSemver('v1.5.3'), [1, 5, 3]);
   assert.equal(parseSemver('invalid'), null);
 });
 
 test('compareSemver orders semantic versions accurately', () => {
+  assert.equal(compareSemver('1.5.3', '1.5.2'), 1);
   assert.equal(compareSemver('1.5.2', '1.5.1'), 1);
   assert.equal(compareSemver('1.5.1', '1.5.0'), 1);
   assert.equal(compareSemver('1.5.0', '1.4.0'), 1);
   assert.equal(compareSemver('1.4.0', '1.3.2'), 1);
-  assert.equal(compareSemver('v1.5.2', '1.5.2'), 0);
-  assert.equal(compareSemver('1.3.1', '1.5.2'), -1);
+  assert.equal(compareSemver('v1.5.3', '1.5.3'), 0);
+  assert.equal(compareSemver('1.3.1', '1.5.3'), -1);
 });
 
 test('getReleasesSince returns upgraded release range newest-first', () => {
-  const from131 = getReleasesSince('1.3.1', '1.5.2');
+  const from131 = getReleasesSince('1.3.1', '1.5.3');
   assert.deepEqual(
     from131.map((r) => r.version),
-    ['1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.2'],
+    ['1.5.3', '1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.2'],
   );
 
-  const from151 = getReleasesSince('1.5.1', '1.5.2');
+  const from152 = getReleasesSince('1.5.2', '1.5.3');
   assert.deepEqual(
-    from151.map((r) => r.version),
-    ['1.5.2'],
+    from152.map((r) => r.version),
+    ['1.5.3'],
   );
 
-  const fallback = getReleasesSince('', '1.5.2');
+  const fallback = getReleasesSince('', '1.5.3');
   assert.deepEqual(
     fallback.map((r) => r.version),
-    ['1.5.2'],
+    ['1.5.3'],
   );
 });
 
 test('shouldShowWhatsNew suppresses modal during first-time setup and shows after upgrade', () => {
   assert.equal(
-    shouldShowWhatsNew({ requiresSetup: true, appVersion: '1.5.2', lastSeenVersion: '1.5.1', justUpdated: true }),
+    shouldShowWhatsNew({ requiresSetup: true, appVersion: '1.5.3', lastSeenVersion: '1.5.2', justUpdated: true }),
     false,
   );
   assert.equal(
-    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.2', lastSeenVersion: '1.5.1', justUpdated: false }),
+    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.3', lastSeenVersion: '1.5.2', justUpdated: false }),
     true,
   );
   assert.equal(
-    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.2', lastSeenVersion: '1.5.2', justUpdated: true }),
+    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.3', lastSeenVersion: '1.5.3', justUpdated: true }),
     true,
   );
   assert.equal(
-    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.2', lastSeenVersion: '1.5.2', justUpdated: false }),
+    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.3', lastSeenVersion: '1.5.3', justUpdated: false }),
     false,
   );
   assert.equal(
-    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.2', lastSeenVersion: '', justUpdated: false }),
+    shouldShowWhatsNew({ requiresSetup: false, appVersion: '1.5.3', lastSeenVersion: '', justUpdated: false }),
     false,
   );
 });

@@ -267,6 +267,112 @@ export function demuxDockerLogs(buffer) {
   return lines;
 }
 
+export function createDockerLogDemuxer(onLine) {
+  let buf = Buffer.alloc(0);
+  let mode = null; // 'mux' | 'raw' | null
+
+  const emitText = (text) => {
+    for (const raw of text.split(/\r?\n/)) {
+      const clean = raw.trimEnd();
+      if (clean.trim()) onLine(clean);
+    }
+  };
+
+  const push = (chunk) => {
+    const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk || '');
+    if (incoming.length === 0) return;
+    buf = buf.length > 0 ? Buffer.concat([buf, incoming]) : incoming;
+
+    if (mode === null && buf.length >= 8) {
+      const isMux =
+        (buf[0] === 0 || buf[0] === 1 || buf[0] === 2) &&
+        buf[1] === 0 &&
+        buf[2] === 0 &&
+        buf[3] === 0;
+      mode = isMux ? 'mux' : 'raw';
+    }
+
+    if (mode === 'raw') {
+      const text = buf.toString('utf8');
+      const lastNl = text.lastIndexOf('\n');
+      if (lastNl >= 0) {
+        emitText(text.slice(0, lastNl));
+        buf = Buffer.from(text.slice(lastNl + 1), 'utf8');
+      }
+      return;
+    }
+
+    if (mode === 'mux') {
+      while (buf.length >= 8) {
+        const headerOk =
+          (buf[0] === 0 || buf[0] === 1 || buf[0] === 2) &&
+          buf[1] === 0 &&
+          buf[2] === 0 &&
+          buf[3] === 0;
+        if (!headerOk) {
+          mode = 'raw';
+          const text = buf.toString('utf8');
+          const lastNl = text.lastIndexOf('\n');
+          if (lastNl >= 0) {
+            emitText(text.slice(0, lastNl));
+            buf = Buffer.from(text.slice(lastNl + 1), 'utf8');
+          }
+          return;
+        }
+        const payloadSize = buf.readUInt32BE(4);
+        if (buf.length < 8 + payloadSize) break;
+        const payload = buf.subarray(8, 8 + payloadSize).toString('utf8');
+        buf = buf.subarray(8 + payloadSize);
+        emitText(payload);
+      }
+    }
+  };
+
+  const flush = () => {
+    if (buf.length === 0) return;
+    if (mode === 'mux' && buf.length >= 8) {
+      const headerOk =
+        (buf[0] === 0 || buf[0] === 1 || buf[0] === 2) &&
+        buf[1] === 0 &&
+        buf[2] === 0 &&
+        buf[3] === 0;
+      if (headerOk) {
+        emitText(buf.subarray(8).toString('utf8'));
+      } else {
+        emitText(buf.toString('utf8'));
+      }
+    } else {
+      emitText(buf.toString('utf8'));
+    }
+    buf = Buffer.alloc(0);
+  };
+
+  return { push, flush };
+}
+
+export function validateTarEntries(entries, expectedTopDir = '') {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    throw new Error('Backup archive is empty.');
+  }
+  const safeTop = expectedTopDir ? sanitizeAppSlug(expectedTopDir) : '';
+  for (const rawEntry of entries) {
+    const entry = String(rawEntry || '').trim();
+    if (!entry) continue;
+    if (entry.includes('\0') || entry.startsWith('/') || entry.startsWith('\\')) {
+      throw new Error(`Unsafe archive entry path: "${entry}"`);
+    }
+    const normalized = entry.replace(/^\.\//, '');
+    const parts = normalized.split('/');
+    if (parts.some((p) => p === '..')) {
+      throw new Error(`Archive entry contains traversal segment: "${entry}"`);
+    }
+    if (safeTop && parts[0] && parts[0] !== safeTop) {
+      throw new Error(`Archive contains unexpected top-level path: "${parts[0]}"`);
+    }
+  }
+  return true;
+}
+
 export function extractHostVolumePaths(yamlContent) {
   const parsed = yaml.load(yamlContent);
   if (!parsed || typeof parsed !== 'object' || !parsed.services) return [];
@@ -452,4 +558,29 @@ export function groupContainersIntoApps(containers) {
   }
 
   return results;
+}
+
+export function inferPrimaryComposeService(yamlContent, projectSlug = '') {
+  const parsed = yaml.load(yamlContent);
+  if (!parsed || typeof parsed !== 'object' || !parsed.services || typeof parsed.services !== 'object') {
+    return undefined;
+  }
+  const entries = Object.entries(parsed.services).filter(
+    ([, def]) => def && typeof def === 'object',
+  );
+  if (entries.length === 0) return undefined;
+  if (entries.length === 1) return entries[0][0];
+
+  const members = entries.map(([serviceName, def]) => ({
+    name: String(def.container_name || serviceName),
+    serviceName,
+    image: String(def.image || ''),
+    ports: Array.isArray(def.ports) ? def.ports : [],
+    gpuEnabled: Boolean(
+      def.deploy?.resources?.reservations?.devices?.some(isNvidiaDeviceReservation) ||
+        def.devices?.some?.(isDriDeviceMount),
+    ),
+  }));
+  const primary = pickPrimaryContainer(members, projectSlug);
+  return primary?.serviceName;
 }
