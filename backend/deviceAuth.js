@@ -3,6 +3,9 @@ import fs from 'node:fs';
 
 export const DEVICE_TOKEN_PREFIX = 'aether_dev_';
 export const DEFAULT_TOUCH_THROTTLE_MS = 60 * 1000;
+export const VALID_DEVICE_SCOPES = ['admin', 'readonly'];
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function generateDeviceToken() {
   return `${DEVICE_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
@@ -24,12 +27,65 @@ export function sanitizeDeviceName(rawName) {
   return clean;
 }
 
-export function createDeviceRecord(name, nowIso = new Date().toISOString()) {
+export function sanitizeDeviceScope(rawScope, { strict = false } = {}) {
+  if (rawScope === undefined || rawScope === null || String(rawScope).trim() === '') {
+    return 'admin';
+  }
+  const clean = String(rawScope).trim().toLowerCase();
+  if (VALID_DEVICE_SCOPES.includes(clean)) {
+    return clean;
+  }
+  if (strict) {
+    throw new Error('Device token scope must be "admin" or "readonly".');
+  }
+  return 'admin';
+}
+
+export function isReadOnlyAllowedRequest(method, pathname) {
+  const upperMethod = String(method || 'GET').toUpperCase();
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD' && upperMethod !== 'OPTIONS') {
+    return false;
+  }
+  const rawPath = String(pathname || '').split('?')[0].replace(/\/+$/, '') || '/';
+  if (
+    rawPath === '/api/health' ||
+    rawPath === '/api/auth/status' ||
+    rawPath === '/api/auth/me' ||
+    rawPath === '/api/mobile/summary' ||
+    rawPath === '/api/stats' ||
+    rawPath === '/api/apps' ||
+    rawPath === '/api/drives' ||
+    rawPath === '/api/system/version' ||
+    rawPath === '/api/system/whats-new'
+  ) {
+    return true;
+  }
+  if (/^\/api\/apps\/[^/]+\/logs$/.test(rawPath)) {
+    return true;
+  }
+  return false;
+}
+
+export function isAllowedWsOrigin(origin, expectedHost) {
+  // Native mobile clients (Android/iOS) omit the Origin header and authenticate via token.
+  if (typeof origin !== 'string' || !origin.trim()) return true;
+  const host = String(expectedHost || '').split(',')[0].trim().toLowerCase();
+  if (!host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
+export function createDeviceRecord(name, nowIso = new Date().toISOString(), options = {}) {
   const safeName = sanitizeDeviceName(name);
+  const scope = sanitizeDeviceScope(options?.scope, { strict: true });
   const plaintextToken = generateDeviceToken();
   const record = {
     id: crypto.randomUUID(),
     name: safeName,
+    scope,
     tokenHash: hashDeviceToken(plaintextToken),
     createdAt: nowIso,
     lastUsedAt: null,
@@ -42,6 +98,7 @@ export function sanitizeDeviceRecord(record) {
   return {
     id: String(record.id || ''),
     name: String(record.name || ''),
+    scope: sanitizeDeviceScope(record.scope, { strict: false }),
     createdAt: String(record.createdAt || ''),
     lastUsedAt: record.lastUsedAt ? String(record.lastUsedAt) : null,
   };
@@ -108,6 +165,7 @@ export function buildPairingPayload({
   fallbackServerUrl = '',
   token,
   hostname,
+  serverId = '',
   version = '1.6.0',
 }) {
   const safeLocal = validatePairingUrl(localUrl, { allowEmpty: true });
@@ -126,35 +184,15 @@ export function buildPairingPayload({
     ...(safeRemote ? { remoteUrl: safeRemote } : { remoteUrl: '' }),
     token,
     name: String(hostname || 'AetherOS').trim() || 'AetherOS',
+    serverId: String(serverId || '').trim(),
     version: String(version || '1.6.0'),
   };
 }
 
 export function createDeviceStore(filePath, { throttleMs = DEFAULT_TOUCH_THROTTLE_MS } = {}) {
   let devices = [];
+  let serverId = '';
   let persistTimer = null;
-
-  const load = () => {
-    try {
-      if (!fs.existsSync(filePath)) {
-        devices = [];
-        return;
-      }
-      const raw = fs.readFileSync(filePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.devices) ? parsed.devices : [];
-      devices = list.filter(
-        (d) =>
-          d &&
-          typeof d.id === 'string' &&
-          typeof d.name === 'string' &&
-          typeof d.tokenHash === 'string' &&
-          d.tokenHash.length === 64,
-      );
-    } catch {
-      devices = [];
-    }
-  };
 
   const persistNow = () => {
     if (persistTimer) {
@@ -162,9 +200,51 @@ export function createDeviceStore(filePath, { throttleMs = DEFAULT_TOUCH_THROTTL
       persistTimer = null;
     }
     const tmp = `${filePath}.tmp.${process.pid}`;
-    fs.writeFileSync(tmp, `${JSON.stringify({ devices }, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(tmp, `${JSON.stringify({ serverId, devices }, null, 2)}\n`, { mode: 0o600 });
     fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, filePath);
+  };
+
+  const load = () => {
+    let needsPersist = false;
+    try {
+      if (!fs.existsSync(filePath)) {
+        devices = [];
+        serverId = crypto.randomUUID();
+        needsPersist = true;
+      } else {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.serverId === 'string' && UUID_REGEX.test(parsed.serverId.trim())) {
+          serverId = parsed.serverId.trim();
+        } else {
+          serverId = crypto.randomUUID();
+          needsPersist = true;
+        }
+        const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.devices) ? parsed.devices : [];
+        devices = list.filter(
+          (d) =>
+            d &&
+            typeof d.id === 'string' &&
+            typeof d.name === 'string' &&
+            typeof d.tokenHash === 'string' &&
+            d.tokenHash.length === 64,
+        );
+      }
+    } catch {
+      devices = [];
+      if (!serverId) {
+        serverId = crypto.randomUUID();
+        needsPersist = true;
+      }
+    }
+    if (needsPersist) {
+      try {
+        persistNow();
+      } catch {
+        // Ignore transient write errors on read-only filesystems
+      }
+    }
   };
 
   const persistSoon = () => {
@@ -183,11 +263,14 @@ export function createDeviceStore(filePath, { throttleMs = DEFAULT_TOUCH_THROTTL
   load();
 
   return {
+    getServerId() {
+      return serverId;
+    },
     list() {
       return devices.map(sanitizeDeviceRecord).filter(Boolean);
     },
-    add(name) {
-      const { record, plaintextToken } = createDeviceRecord(name);
+    add(name, options = {}) {
+      const { record, plaintextToken } = createDeviceRecord(name, new Date().toISOString(), options);
       devices = [record, ...devices];
       persistNow();
       return {

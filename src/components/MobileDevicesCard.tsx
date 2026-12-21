@@ -17,7 +17,7 @@ import {
   fetchPairedDevices,
   revokePairedDevice,
 } from '../services/serverOsClient';
-import { CreatePairedDeviceResponse, PairedDevice } from '../types/serverOs';
+import { CreatePairedDeviceResponse, DeviceTokenScope, PairedDevice } from '../types/serverOs';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -34,6 +34,8 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
   const [deviceName, setDeviceName] = useState('');
   const [localUrl, setLocalUrl] = useState('');
   const [remoteUrl, setRemoteUrl] = useState('');
+  const [scope, setScope] = useState<DeviceTokenScope>('admin');
+  const [serverId, setServerId] = useState('');
   const [creating, setCreating] = useState(false);
 
   const [pairingResult, setPairingResult] = useState<CreatePairedDeviceResponse | null>(null);
@@ -48,6 +50,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
       const res = await fetchPairedDevices();
       setDevices(res.devices);
       setHostname(res.hostname);
+      setServerId(res.serverId || '');
       setServerVersion(res.version || CURRENT_APP_VERSION);
       setLocalUrl((prev) => prev || res.suggestedLocalUrl || window.location.origin);
     } catch (err) {
@@ -69,6 +72,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
         name: deviceName,
         localUrl,
         remoteUrl,
+        scope,
       });
       const payloadJson = JSON.stringify(created.pairingPayload);
       const dataUrl = await QRCode.toDataURL(payloadJson, {
@@ -87,12 +91,13 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
         {
           id: created.id,
           name: created.name,
+          scope: created.scope || scope,
           createdAt: created.createdAt,
           lastUsedAt: created.lastUsedAt,
         },
         ...prev,
       ]);
-      onBanner('ok', `Paired device token created for "${created.name}". Scan the QR code now — the token is shown only once.`);
+      onBanner('ok', `Paired device token created for "${created.name}" (${(created.scope || scope) === 'readonly' ? 'read-only' : 'full access'}). Scan or copy the pairing code now — the token is shown only once.`);
     } catch (err) {
       onBanner('err', err instanceof Error ? err.message : 'Failed to create device token.');
     } finally {
@@ -161,7 +166,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
         onSubmit={handlePair}
         className="mt-4 space-y-4 rounded-2xl border border-white/[0.12] bg-black/25 p-4"
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <label
               htmlFor="pair-device-name"
@@ -179,6 +184,23 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
               placeholder="e.g. iPhone 16, Pixel 9"
               className="min-h-[44px] w-full rounded-xl border border-white/[0.14] bg-white/[0.09] px-3.5 py-2 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
             />
+          </div>
+          <div>
+            <label
+              htmlFor="pair-device-scope"
+              className="mb-1.5 block text-xs font-medium text-[#C4C6D0]"
+            >
+              Access Scope
+            </label>
+            <select
+              id="pair-device-scope"
+              value={scope}
+              onChange={(e) => setScope(e.target.value === 'readonly' ? 'readonly' : 'admin')}
+              className="min-h-[44px] w-full rounded-xl border border-white/[0.14] bg-[#161920] px-3.5 py-2 text-sm text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+            >
+              <option value="admin">Admin — Full control &amp; terminal</option>
+              <option value="readonly">Read-only — Stats, apps, logs &amp; widgets</option>
+            </select>
           </div>
           <div>
             <label
@@ -216,7 +238,15 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-[11px] leading-relaxed text-[#9E9FA8]">
-            The QR code lets your phone prefer the <span className="text-[#E4E2E6]">Local LAN URL</span> at home and fall back to the <span className="text-[#E4E2E6]">Remote URL</span> when away.
+            {scope === 'readonly' ? (
+              <>
+                <span className="font-medium text-[#E4E2E6]">Read-only tokens</span> can view telemetry, apps, logs, drives, health, and home-screen widgets — mutations, file writes, power actions, and terminal access are blocked.
+              </>
+            ) : (
+              <>
+                The QR code lets your phone prefer the <span className="text-[#E4E2E6]">Local LAN URL</span> at home and fall back to the <span className="text-[#E4E2E6]">Remote URL</span> when away.
+              </>
+            )}
           </p>
           <button
             type="submit"
@@ -237,6 +267,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
           </h4>
           <span className="font-mono text-[11px] text-[#7E808A]">
             {hostname ? `${hostname} · v${serverVersion}` : `v${serverVersion}`}
+            {serverId ? ` · ${serverId.slice(0, 8)}` : ''}
           </span>
         </div>
 
@@ -256,7 +287,16 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
                     <KeyRound className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[#E4E2E6]">{dev.name}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-[#E4E2E6]">{dev.name}</p>
+                      <span
+                        className={`text-[10px] font-semibold uppercase tracking-wider ${
+                          dev.scope === 'readonly' ? 'text-[#FFE6B0]' : 'text-[#A6D5B0]'
+                        }`}
+                      >
+                        {dev.scope === 'readonly' ? 'Read-only' : 'Admin'}
+                      </span>
+                    </div>
                     <p className="mt-0.5 text-[11px] text-[#9E9FA8]">
                       Paired {new Date(dev.createdAt).toLocaleDateString()} · Last used:{' '}
                       {dev.lastUsedAt ? new Date(dev.lastUsedAt).toLocaleString() : 'Never'}
@@ -290,7 +330,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
           aria-labelledby="qr-pairing-title"
           className="fixed inset-0 z-[75] flex items-center justify-center bg-[#05080f]/68 p-4 backdrop-blur-md"
         >
-          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-3xl liquid-glass-sheet p-5 sm:p-6">
+          <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-3xl liquid-glass-sheet p-5 sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2
@@ -300,7 +340,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
                   Pair “{pairingResult.name}”
                 </h2>
                 <p className="mt-0.5 text-xs text-[#9E9FA8]">
-                  Scan this QR code in your AetherOS mobile companion app.
+                  Scan this QR code in your AetherOS mobile companion app, or copy the fallback token / JSON below.
                 </p>
               </div>
               <button
@@ -316,18 +356,79 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
               </button>
             </div>
 
-            <div className="mt-4 flex flex-col items-center rounded-2xl border border-white/[0.14] bg-white p-4">
-              {qrDataUrl ? (
-                <img
-                  src={qrDataUrl}
-                  alt={`QR pairing code for ${pairingResult.name}`}
-                  className="h-56 w-56 object-contain sm:h-64 sm:w-64"
-                />
-              ) : (
-                <div className="flex h-56 w-56 items-center justify-center text-xs text-slate-600">
-                  Generating QR code...
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-[240px_1fr] md:items-start">
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.14] bg-white p-3.5">
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR pairing code for ${pairingResult.name}`}
+                    className="h-48 w-48 object-contain md:h-52 md:w-52"
+                  />
+                ) : (
+                  <div className="flex h-48 w-48 items-center justify-center text-xs text-slate-600 md:h-52 md:w-52">
+                    Generating QR code...
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 space-y-2.5 rounded-2xl border border-white/[0.12] bg-black/30 p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#9E9FA8]">Access Scope</span>
+                  <span className={`font-semibold ${pairingResult.scope === 'readonly' ? 'text-[#FFE6B0]' : 'text-[#A6D5B0]'}`}>
+                    {pairingResult.scope === 'readonly' ? 'Read-only (View & Widgets)' : 'Admin (Full Control)'}
+                  </span>
                 </div>
-              )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#9E9FA8]">Server ID</span>
+                  <span className="max-w-[65%] truncate font-mono text-[#E4E2E6]">
+                    {pairingResult.pairingPayload.serverId || '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#9E9FA8]">Local URL</span>
+                  <span className="truncate font-mono text-[#E4E2E6]">
+                    {pairingResult.pairingPayload.localUrl || '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#9E9FA8]">Remote URL</span>
+                  <span className="truncate font-mono text-[#E4E2E6]">
+                    {pairingResult.pairingPayload.remoteUrl || '—'}
+                  </span>
+                </div>
+                <div className="border-t border-white/[0.08] pt-2.5">
+                  <label
+                    htmlFor="qr-fallback-token"
+                    className="mb-1 block text-[11px] font-medium text-[#9E9FA8]"
+                  >
+                    Manual Fallback — One-time Token
+                  </label>
+                  <input
+                    id="qr-fallback-token"
+                    type="text"
+                    readOnly
+                    value={pairingResult.token}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full rounded-xl border border-white/[0.12] bg-black/40 px-3 py-2 font-mono text-[11px] text-[#C4D0FF] focus:border-[var(--md-primary)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="qr-fallback-json"
+                    className="mb-1 block text-[11px] font-medium text-[#9E9FA8]"
+                  >
+                    Manual Fallback — Pairing JSON (emulators / no camera)
+                  </label>
+                  <textarea
+                    id="qr-fallback-json"
+                    readOnly
+                    rows={4}
+                    value={JSON.stringify(pairingResult.pairingPayload, null, 2)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full resize-none rounded-xl border border-white/[0.12] bg-black/40 px-3 py-2 font-mono text-[11px] leading-relaxed text-[#E4E2E6] focus:border-[var(--md-primary)] focus:outline-none"
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[#F2C97D]/35 bg-[#3B2E14]/70 px-3.5 py-2.5 text-xs text-[#FFE6B0]">
@@ -337,28 +438,7 @@ export function MobileDevicesCard({ onBanner }: MobileDevicesCardProps) {
               </span>
             </div>
 
-            <div className="mt-4 space-y-2 rounded-2xl border border-white/[0.12] bg-black/30 p-3.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#9E9FA8]">Local URL</span>
-                <span className="truncate font-mono text-[#E4E2E6]">
-                  {pairingResult.pairingPayload.localUrl || '—'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#9E9FA8]">Remote URL</span>
-                <span className="truncate font-mono text-[#E4E2E6]">
-                  {pairingResult.pairingPayload.remoteUrl || '—'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2">
-                <span className="text-[#9E9FA8]">One-time Token</span>
-                <span className="max-w-[60%] truncate font-mono text-[#C4D0FF]">
-                  {pairingResult.token}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => void handleCopy(pairingResult.token, 'token')}

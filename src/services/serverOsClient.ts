@@ -8,10 +8,12 @@ import {
   AlertEventKey,
   AppCatalogTemplate,
   AppOverride,
+  AuthMeResponse,
   AuthStatus,
   BackupEntry,
   CloudflareTunnelStatus,
   CreatePairedDeviceResponse,
+  DeviceTokenScope,
   DockerHubResult,
   DrivesResponse,
   FileEntry,
@@ -20,6 +22,7 @@ import {
   HubInspectResult,
   InstalledApp,
   MaterialAccentKey,
+  MobileSummaryResponse,
   NetworkFirewallData,
   NotificationEndpoint,
   NotificationSettingsData,
@@ -2625,10 +2628,13 @@ export function getCatalogTemplates(): AppCatalogTemplate[] {
 }
 
 // --- Paired Mobile Devices & QR Pairing ---
+const MOCK_SERVER_ID = '9a1c3f80-4f7c-4d2e-9b14-7a6e0f1e1600';
+
 let mockPairedDevices: PairedDevice[] = [
   {
     id: 'dev-sample-iphone',
     name: 'iPhone 16 Pro',
+    scope: 'admin',
     createdAt: '2026-12-18T14:20:00Z',
     lastUsedAt: '2026-12-20T09:42:00Z',
   },
@@ -2666,6 +2672,7 @@ export async function fetchPairedDevices(): Promise<PairedDevicesResponse> {
       devices: structuredClone(mockPairedDevices),
       suggestedLocalUrl: `http://${mockStats.ipAddress}:${mockSettings.general.port || 8080}`,
       hostname: mockStats.hostname,
+      serverId: MOCK_SERVER_ID,
       version: CURRENT_APP_VERSION,
     };
   }
@@ -2676,6 +2683,7 @@ export async function createPairedDevice(params: {
   name: string;
   localUrl?: string;
   remoteUrl?: string;
+  scope?: DeviceTokenScope;
 }): Promise<CreatePairedDeviceResponse> {
   const cleanName = params.name.trim().replace(/[^\w\s().-]/g, '').slice(0, 60);
   if (!cleanName) {
@@ -2683,6 +2691,7 @@ export async function createPairedDevice(params: {
   }
   const cleanLocal = validateMockPairingUrl(params.localUrl || '');
   const cleanRemote = validateMockPairingUrl(params.remoteUrl || '');
+  const safeScope: DeviceTokenScope = params.scope === 'readonly' ? 'readonly' : 'admin';
 
   if (IS_MOCK_MODE) {
     await new Promise((r) => setTimeout(r, 240));
@@ -2690,6 +2699,7 @@ export async function createPairedDevice(params: {
     const device: PairedDevice = {
       id: `dev-${Math.random().toString(16).slice(2, 10)}`,
       name: cleanName,
+      scope: safeScope,
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
     };
@@ -2705,6 +2715,7 @@ export async function createPairedDevice(params: {
         remoteUrl: cleanRemote,
         token,
         name: mockStats.hostname,
+        serverId: MOCK_SERVER_ID,
         version: CURRENT_APP_VERSION,
       },
     };
@@ -2716,6 +2727,7 @@ export async function createPairedDevice(params: {
       name: cleanName,
       localUrl: cleanLocal,
       remoteUrl: cleanRemote,
+      scope: safeScope,
     }),
   });
 }
@@ -2727,6 +2739,53 @@ export async function revokePairedDevice(id: string): Promise<void> {
     return;
   }
   await apiFetch(`/api/auth/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function fetchAuthMe(): Promise<AuthMeResponse> {
+  if (IS_MOCK_MODE) {
+    return {
+      type: 'session',
+      scope: 'admin',
+      serverId: MOCK_SERVER_ID,
+      hostname: mockStats.hostname,
+      version: CURRENT_APP_VERSION,
+    };
+  }
+  return apiFetch<AuthMeResponse>('/api/auth/me');
+}
+
+export async function fetchMobileSummary(): Promise<MobileSummaryResponse> {
+  if (IS_MOCK_MODE) {
+    let runningApps = 0;
+    let stoppedApps = 0;
+    for (const appItem of mockApps) {
+      if (appItem.status === 'running') runningApps += 1;
+      else stoppedApps += 1;
+    }
+    return {
+      hostname: mockStats.hostname,
+      version: CURRENT_APP_VERSION,
+      serverId: MOCK_SERVER_ID,
+      uptimeSeconds: mockStats.uptimeSeconds,
+      cpuPercent: mockStats.cpu.loadPercent,
+      cpuTempC: mockStats.cpu.temperatureC,
+      memoryPercent: mockStats.memory.percent,
+      storagePercent: mockStats.storage.percent,
+      gpu: {
+        available: mockStats.gpu.available,
+        vendor: mockStats.gpu.vendor,
+        model: mockStats.gpu.model,
+        utilizationPercent: mockStats.gpu.utilizationPercent,
+        temperatureC: mockStats.gpu.temperatureC,
+        vramUsedMb: mockStats.gpu.vramUsedMb,
+        vramTotalMb: mockStats.gpu.vramTotalMb,
+      },
+      runningApps,
+      stoppedApps,
+      updateAvailable: false,
+    };
+  }
+  return apiFetch<MobileSummaryResponse>('/api/mobile/summary');
 }
 
 // --- Push / Mobile Alert Webhooks ---

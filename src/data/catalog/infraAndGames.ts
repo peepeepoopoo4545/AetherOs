@@ -392,6 +392,7 @@ export const INFRA_AND_GAMES_APPS: AppCatalogTemplate[] = [
       { hostPath: `${APP_DATA_BASE_DIR}/crafty-controller/logs`, containerPath: '/crafty/logs', label: 'Logs' },
       { hostPath: `${APP_DATA_BASE_DIR}/crafty-controller/servers`, containerPath: '/crafty/servers', label: 'Worlds & JARs' },
       { hostPath: `${APP_DATA_BASE_DIR}/crafty-controller/config`, containerPath: '/crafty/app/config', label: 'Panel Config' },
+      { hostPath: `${APP_DATA_BASE_DIR}/crafty-controller/import`, containerPath: '/crafty/import', label: 'Import' },
     ],
     resourceBadge: 'Medium',
   }),

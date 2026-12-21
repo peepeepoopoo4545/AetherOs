@@ -17,6 +17,7 @@ import {
   createDockerLogDemuxer,
   demuxDockerLogs,
   detectGpuInCompose,
+  detectVolumeOwnershipSpec,
   extractHostVolumePaths,
   groupContainersIntoApps,
   inferPrimaryComposeService,
@@ -70,6 +71,9 @@ import {
 import {
   buildPairingPayload,
   createDeviceStore,
+  isAllowedWsOrigin,
+  isReadOnlyAllowedRequest,
+  sanitizeDeviceScope,
 } from './deviceAuth.js';
 import {
   ALERT_EVENT_KEYS,
@@ -729,6 +733,25 @@ function requireAuth(req, res, next) {
   }
   req.authSession = verified;
   req.authSource = auth.source;
+  const authScope =
+    verified.authKind === 'device' ? sanitizeDeviceScope(verified.scope, { strict: false }) : 'admin';
+  req.auth = {
+    type: verified.authKind,
+    scope: authScope,
+    ...(verified.authKind === 'device'
+      ? {
+          deviceId: verified.deviceId,
+          deviceName: verified.name,
+        }
+      : {}),
+  };
+  if (
+    req.auth.type === 'device' &&
+    req.auth.scope === 'readonly' &&
+    !isReadOnlyAllowedRequest(req.method, req.path)
+  ) {
+    return res.status(403).json({ error: 'Read-only device token cannot perform this action.' });
+  }
   return next();
 }
 
@@ -941,9 +964,28 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     mode: 'live',
+    serverId: deviceStore.getServerId(),
+    hostname: os.hostname(),
     version: readLocalAppVersion(),
     bootId: SERVER_BOOT_ID,
     uptime: process.uptime(),
+  });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  const authInfo = req.auth || { type: 'session', scope: 'admin' };
+  return res.json({
+    type: authInfo.type,
+    ...(authInfo.type === 'device'
+      ? {
+          deviceId: authInfo.deviceId,
+          deviceName: authInfo.deviceName,
+        }
+      : {}),
+    scope: authInfo.scope,
+    serverId: deviceStore.getServerId(),
+    hostname: os.hostname(),
+    version: readLocalAppVersion(),
   });
 });
 
@@ -958,6 +1000,12 @@ app.get('/api/auth/status', (req, res) => {
     requiresSetup: !hasAnyAdminCredential(),
     authenticated: Boolean(verified),
     authKind: verified?.authKind || null,
+    scope:
+      verified?.authKind === 'device'
+        ? sanitizeDeviceScope(verified.scope, { strict: false })
+        : verified
+          ? 'admin'
+          : null,
   });
 });
 
@@ -1034,6 +1082,7 @@ app.get('/api/auth/devices', requireAuth, async (req, res) => {
       devices: deviceStore.list(),
       suggestedLocalUrl: defaultLocalUrl,
       hostname: os.hostname(),
+      serverId: deviceStore.getServerId(),
       version: readLocalAppVersion(),
     });
   } catch (err) {
@@ -1043,7 +1092,8 @@ app.get('/api/auth/devices', requireAuth, async (req, res) => {
 
 app.post('/api/auth/devices', requireAuth, async (req, res) => {
   try {
-    const { name, localUrl = '', remoteUrl = '' } = req.body || {};
+    const { name, localUrl = '', remoteUrl = '', scope = 'admin' } = req.body || {};
+    const safeScope = sanitizeDeviceScope(scope, { strict: true });
     const netIfaces = await si.networkInterfaces().catch(() => []);
     const primaryIp = getPrimaryIpAddress(Array.isArray(netIfaces) ? netIfaces : []);
     const reqProto = req.protocol === 'https' ? 'https' : 'http';
@@ -1053,19 +1103,22 @@ app.post('/api/auth/devices', requireAuth, async (req, res) => {
     const detectedLan =
       localUrl || (primaryIp && primaryIp !== '127.0.0.1' ? `http://${primaryIp}:${PORT}` : fallbackServerUrl);
 
-    const { device, token } = deviceStore.add(name);
+    const serverId = deviceStore.getServerId();
+    const { device, token } = deviceStore.add(name, { scope: safeScope });
     const pairingPayload = buildPairingPayload({
       localUrl: detectedLan,
       remoteUrl,
       fallbackServerUrl,
       token,
       hostname: os.hostname(),
+      serverId,
       version: readLocalAppVersion(),
     });
 
     return res.status(201).json({
       id: device.id,
       name: device.name,
+      scope: device.scope,
       createdAt: device.createdAt,
       lastUsedAt: device.lastUsedAt,
       token,
@@ -1874,6 +1927,85 @@ app.get('/api/stats', requireAuth, async (req, res) => {
   }
 });
 
+// Lightweight snapshot tailored for native mobile home-screen widgets
+app.get('/api/mobile/summary', requireAuth, async (_req, res) => {
+  try {
+    const [cpuLoad, cpuTemp, mem, fsList, gpu, containers, currentCommit] = await Promise.all([
+      si.currentLoad(),
+      si.cpuTemperature(),
+      si.mem(),
+      si.fsSize(),
+      detectHostGpuCapabilities(),
+      docker.listContainers({ all: true }).catch(() => []),
+      readLocalCommitSha().catch(() => ''),
+    ]);
+
+    const primaryDisk =
+      fsList.find((d) => d.mount === '/mnt/pool') ||
+      fsList.find((d) => d.mount === '/') ||
+      fsList[0] || { use: 0 };
+
+    const visibleItems = (Array.isArray(containers) ? containers : [])
+      .filter((c) => {
+        const rawName = (c.Names?.[0] || '').replace(/^\//, '').toLowerCase();
+        return rawName !== TUNNEL_CONTAINER_NAME.toLowerCase();
+      })
+      .map((c) => {
+        const rawName = (c.Names?.[0] || c.Id?.slice(0, 12) || '').replace(/^\//, '');
+        const state = String(c.State || '').toLowerCase();
+        return {
+          id: c.Id || rawName,
+          name: rawName,
+          slug: c.Labels?.['com.docker.compose.project'] || rawName,
+          image: c.Image || '',
+          composeProject: c.Labels?.['com.docker.compose.project'] || '',
+          serviceName: c.Labels?.['com.docker.compose.service'] || '',
+          status: state === 'running' ? 'running' : state === 'paused' ? 'paused' : 'stopped',
+          gpuEnabled: false,
+          ports: [],
+          env: [],
+        };
+      });
+
+    const grouped = groupContainersIntoApps(visibleItems);
+    let runningApps = 0;
+    let stoppedApps = 0;
+    for (const item of grouped) {
+      if (item.status === 'running') runningApps += 1;
+      else stoppedApps += 1;
+    }
+
+    const updateAvailable = Boolean(
+      lastUpdateAlertCommit && currentCommit && currentCommit !== lastUpdateAlertCommit,
+    );
+
+    return res.json({
+      hostname: os.hostname(),
+      version: readLocalAppVersion(),
+      serverId: deviceStore.getServerId(),
+      uptimeSeconds: Math.round(si.time().uptime || os.uptime()),
+      cpuPercent: Math.round((cpuLoad.currentLoad || 0) * 10) / 10,
+      cpuTempC: Math.round(cpuTemp.main || 0),
+      memoryPercent: Math.round((mem.active / Math.max(1, mem.total)) * 1000) / 10,
+      storagePercent: Math.round((primaryDisk.use || 0) * 10) / 10,
+      gpu: {
+        available: Boolean(gpu?.available),
+        vendor: gpu?.vendor || 'none',
+        model: gpu?.model || 'No GPU Detected',
+        utilizationPercent: Number(gpu?.utilizationPercent) || 0,
+        temperatureC: Number(gpu?.temperatureC) || 0,
+        vramUsedMb: Number(gpu?.vramUsedMb) || 0,
+        vramTotalMb: Number(gpu?.vramTotalMb) || 0,
+      },
+      runningApps,
+      stoppedApps,
+      updateAvailable,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to collect mobile summary: ${err.message}` });
+  }
+});
+
 // --- Protected Docker Apps Endpoints ---
 app.get('/api/apps', requireAuth, async (req, res) => {
   try {
@@ -2106,9 +2238,65 @@ app.get('/api/system/ports', requireAuth, async (_req, res) => {
   return res.json({ ports });
 });
 
+function isInsideManagedAppDataRoot(targetPath) {
+  const normalized = path.resolve(targetPath);
+  const roots = [APPS_BASE_DIR, STACKS_BASE_DIR, APPDATA_BASE_DIR].map((r) => path.resolve(r));
+  return roots.some((root) => isPathStrictlyInside(normalized, root));
+}
+
+function applyDirectoryOwnershipBestEffort(dirPath, spec, counters) {
+  const maxEntries = 2000;
+  const walk = (current, depth) => {
+    if (counters.visited >= maxEntries || depth > 6) return;
+    let stat;
+    try {
+      stat = fs.lstatSync(current);
+    } catch {
+      return;
+    }
+    if (stat.isSymbolicLink()) return;
+    counters.visited += 1;
+    try {
+      fs.chownSync(current, spec.uid, spec.gid);
+    } catch {
+      // May fail if backend is not running as root or on filesystems without Unix ownership
+    }
+    try {
+      if (stat.isDirectory()) {
+        fs.chmodSync(current, spec.dirMode);
+      } else if (spec.fileMode !== null && stat.isFile()) {
+        const nextMode = (stat.mode & 0o777) | spec.fileMode;
+        fs.chmodSync(current, nextMode);
+      }
+    } catch {
+      // Ignore permission changes unsupported by filesystem
+    }
+    if (stat.isDirectory()) {
+      counters.updated += 1;
+      if (spec.recursive) {
+        let entries = [];
+        try {
+          entries = fs.readdirSync(current);
+        } catch {
+          return;
+        }
+        for (const name of entries) {
+          walk(path.join(current, name), depth + 1);
+          if (counters.visited >= maxEntries) break;
+        }
+      }
+    }
+  };
+  walk(dirPath, 0);
+}
+
 function ensureSafeHostVolumeDirs(composeYaml) {
   const created = [];
+  const adjusted = [];
   const hostPaths = extractHostVolumePaths(composeYaml);
+  const ownershipSpec = detectVolumeOwnershipSpec(composeYaml);
+  const counters = { visited: 0, updated: 0 };
+
   for (const rawHostPath of hostPaths) {
     // Skip socket/device/system config mounts that should never be mkdir'd
     if (
@@ -2121,15 +2309,20 @@ function ensureSafeHostVolumeDirs(composeYaml) {
       continue;
     }
     try {
-      if (fs.existsSync(rawHostPath)) continue;
       if (isCriticalOrSymlinkProtected(rawHostPath)) continue;
-      fs.mkdirSync(rawHostPath, { recursive: true });
-      created.push(rawHostPath);
+      if (!fs.existsSync(rawHostPath)) {
+        fs.mkdirSync(rawHostPath, { recursive: true });
+        created.push(rawHostPath);
+      }
+      if (ownershipSpec && isInsideManagedAppDataRoot(rawHostPath)) {
+        applyDirectoryOwnershipBestEffort(rawHostPath, ownershipSpec, counters);
+        adjusted.push(rawHostPath);
+      }
     } catch {
       // Leave non-creatable optional mounts (e.g. unmounted media pool) for Docker to report clearly
     }
   }
-  return created;
+  return { created, adjusted, ownershipLabel: ownershipSpec?.label || null };
 }
 
 app.post('/api/apps/install', requireAuth, async (req, res) => {
@@ -2179,11 +2372,17 @@ app.post('/api/apps/install', requireAuth, async (req, res) => {
     fs.writeFileSync(composePath, finalYaml, 'utf8');
     emit({ step: 'compose', message: `Wrote ${composePath}` });
 
-    const createdDirs = ensureSafeHostVolumeDirs(finalYaml);
-    if (createdDirs.length > 0) {
+    const volumeResult = ensureSafeHostVolumeDirs(finalYaml);
+    if (volumeResult.created.length > 0) {
       emit({
         step: 'volumes',
-        message: `Created ${createdDirs.length} host volume director${createdDirs.length === 1 ? 'y' : 'ies'}.`,
+        message: `Created ${volumeResult.created.length} host volume director${volumeResult.created.length === 1 ? 'y' : 'ies'}.`,
+      });
+    }
+    if (volumeResult.adjusted.length > 0 && volumeResult.ownershipLabel) {
+      emit({
+        step: 'permissions',
+        message: `Applied ${volumeResult.ownershipLabel} permissions on ${volumeResult.adjusted.length} volume director${volumeResult.adjusted.length === 1 ? 'y' : 'ies'}.`,
       });
     }
 
@@ -4438,14 +4637,19 @@ server.on('upgrade', (request, socket, head) => {
     return;
   }
   const cookieToken = parseCookies(request)[SESSION_COOKIE_NAME] || '';
-  const hasOrigin = typeof request.headers?.origin === 'string' && request.headers.origin.length > 0;
-  const cookieOriginAllowed = !hasOrigin || isSameOriginRequest(request);
+  const bearerHeaderToken = extractBearerToken(request) || '';
+  const expectedHost = String(request.headers?.['x-forwarded-host'] || request.headers?.host || '');
+  const originAllowed = isAllowedWsOrigin(request.headers?.origin, expectedHost);
+  if (!originAllowed) {
+    socket.destroy();
+    return;
+  }
   wss.handleUpgrade(request, socket, head, (ws) => {
-    wss.emit('connection', ws, cookieOriginAllowed ? cookieToken : '');
+    wss.emit('connection', ws, cookieToken, bearerHeaderToken);
   });
 });
 
-wss.on('connection', (ws, cookieToken = '') => {
+wss.on('connection', (ws, cookieToken = '', bearerHeaderToken = '') => {
   let authenticated = false;
   let authDeviceId = '';
   let termHandle = null;
@@ -4487,11 +4691,26 @@ wss.on('connection', (ws, cookieToken = '') => {
 
     if (!authenticated) {
       const candidateToken =
-        typeof msg?.token === 'string' && msg.token.trim() ? msg.token.trim() : cookieToken;
+        typeof msg?.token === 'string' && msg.token.trim()
+          ? msg.token.trim()
+          : bearerHeaderToken || cookieToken;
       const verified = msg?.type === 'auth' ? verifyAnyAuthToken(candidateToken, { touch: true }) : null;
       if (!verified) {
         ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized terminal session.' }));
         ws.close();
+        return;
+      }
+      if (
+        verified.authKind === 'device' &&
+        sanitizeDeviceScope(verified.scope, { strict: false }) === 'readonly'
+      ) {
+        ws.send(
+          JSON.stringify({
+            type: 'error',
+            message: 'Read-only device tokens cannot access the interactive terminal.',
+          }),
+        );
+        ws.close(4403, 'Forbidden');
         return;
       }
       clearTimeout(authTimeout);

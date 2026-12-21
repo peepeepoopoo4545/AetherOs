@@ -400,6 +400,92 @@ export function extractHostVolumePaths(yamlContent) {
   return results;
 }
 
+function readComposeEnvMap(service) {
+  const map = {};
+  if (!service || typeof service !== 'object' || !service.environment) return map;
+  if (Array.isArray(service.environment)) {
+    for (const item of service.environment) {
+      if (typeof item !== 'string') continue;
+      const idx = item.indexOf('=');
+      if (idx <= 0) continue;
+      map[item.slice(0, idx).trim()] = item.slice(idx + 1).trim();
+    }
+  } else if (typeof service.environment === 'object') {
+    for (const [k, v] of Object.entries(service.environment)) {
+      if (v === undefined || v === null) continue;
+      map[String(k).trim()] = String(v).trim();
+    }
+  }
+  return map;
+}
+
+export function detectVolumeOwnershipSpec(yamlContent) {
+  let parsed;
+  try {
+    parsed = yaml.load(yamlContent);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || !parsed.services) return null;
+
+  let hasCrafty = false;
+  let detectedPuid = null;
+  let detectedPgid = null;
+
+  for (const service of Object.values(parsed.services)) {
+    if (!service || typeof service !== 'object') continue;
+    const image = String(service.image || '').toLowerCase();
+    const volumes = Array.isArray(service.volumes) ? service.volumes : [];
+    const mountsCrafty = volumes.some((entry) => {
+      const target =
+        typeof entry === 'string'
+          ? (entry.split(':')[1] || '').trim()
+          : entry && typeof entry === 'object'
+            ? String(entry.target || '').trim()
+            : '';
+      return target === '/crafty' || target.startsWith('/crafty/');
+    });
+    if (/crafty-controller|crafty-4|\/crafty(?::|$)/.test(image) || mountsCrafty) {
+      hasCrafty = true;
+      break;
+    }
+    const envMap = readComposeEnvMap(service);
+    if (detectedPuid === null && /^\d+$/.test(envMap.PUID || '') && /^\d+$/.test(envMap.PGID || '')) {
+      const uid = Number(envMap.PUID);
+      const gid = Number(envMap.PGID);
+      if (uid >= 0 && uid <= 65534 && gid >= 0 && gid <= 65534 && (uid > 0 || gid > 0)) {
+        detectedPuid = uid;
+        detectedPgid = gid;
+      }
+    }
+  }
+
+  if (hasCrafty) {
+    // Crafty 4 runs internally as UID 1000 (crafty) with GID 0 (root) and expects group rwX + setgid on dirs
+    return {
+      uid: 1000,
+      gid: 0,
+      dirMode: 0o2775,
+      fileMode: 0o664,
+      recursive: true,
+      label: 'Crafty Controller (1000:0)',
+    };
+  }
+
+  if (detectedPuid !== null && detectedPgid !== null) {
+    return {
+      uid: detectedPuid,
+      gid: detectedPgid,
+      dirMode: 0o775,
+      fileMode: null,
+      recursive: false,
+      label: `PUID:PGID (${detectedPuid}:${detectedPgid})`,
+    };
+  }
+
+  return null;
+}
+
 export function extractHostPortBindings(yamlContent) {
   const parsed = yaml.load(yamlContent);
   if (!parsed || typeof parsed !== 'object' || !parsed.services) return [];

@@ -435,9 +435,12 @@ export interface SmbShareListResponse {
   shares: SmbShareItem[];
 }
 
+export type DeviceTokenScope = 'admin' | 'readonly';
+
 export interface PairedDevice {
   id: string;
   name: string;
+  scope: DeviceTokenScope;
   createdAt: string;
   lastUsedAt: string | null;
 }
@@ -448,6 +451,7 @@ export interface PairingPayload {
   remoteUrl: string;
   token: string;
   name: string;
+  serverId: string;
   version: string;
 }
 
@@ -455,12 +459,46 @@ export interface PairedDevicesResponse {
   devices: PairedDevice[];
   suggestedLocalUrl: string;
   hostname: string;
+  serverId: string;
   version: string;
 }
 
 export interface CreatePairedDeviceResponse extends PairedDevice {
   token: string;
   pairingPayload: PairingPayload;
+}
+
+export interface AuthMeResponse {
+  type: 'session' | 'device';
+  deviceId?: string;
+  deviceName?: string;
+  scope: DeviceTokenScope;
+  serverId: string;
+  hostname: string;
+  version: string;
+}
+
+export interface MobileSummaryResponse {
+  hostname: string;
+  version: string;
+  serverId: string;
+  uptimeSeconds: number;
+  cpuPercent: number;
+  cpuTempC: number;
+  memoryPercent: number;
+  storagePercent: number;
+  gpu: {
+    available: boolean;
+    vendor: string;
+    model: string;
+    utilizationPercent: number;
+    temperatureC: number;
+    vramUsedMb: number;
+    vramTotalMb: number;
+  };
+  runningApps: number;
+  stoppedApps: number;
+  updateAvailable: boolean;
 }
 
 export type AlertEventKey =
