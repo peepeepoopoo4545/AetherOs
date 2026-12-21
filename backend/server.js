@@ -76,6 +76,15 @@ import {
   sanitizeDeviceScope,
 } from './deviceAuth.js';
 import {
+  buildAetherNetplanYaml,
+  isEditableNetworkInterface,
+  NETPLAN_DROPIN_FILENAME,
+  parseIpAddrPrefix,
+  parseIpRouteDefaultGateway,
+  parseNetplanConfig,
+  validateNetworkConfigInput,
+} from './networkConfig.js';
+import {
   ALERT_EVENT_KEYS,
   createAlertCooldownTracker,
   createEndpointRecord,
@@ -4394,19 +4403,61 @@ app.post('/api/settings/updates', requireAuth, (req, res) => {
   }
 });
 
+const NETPLAN_DIR = '/etc/netplan';
+const NETPLAN_DROPIN_PATH = path.join(NETPLAN_DIR, NETPLAN_DROPIN_FILENAME);
+
+function readHostNetplanState() {
+  const result = {
+    available: fs.existsSync(NETPLAN_DIR),
+    renderer: 'networkd',
+    interfaces: {},
+    dropinYaml: '',
+  };
+  if (!result.available) return result;
+  let files = [];
+  try {
+    files = fs
+      .readdirSync(NETPLAN_DIR)
+      .filter((f) => /\.ya?ml$/i.test(f))
+      .sort();
+  } catch {
+    return result;
+  }
+  for (const file of files) {
+    const full = path.join(NETPLAN_DIR, file);
+    try {
+      const content = fs.readFileSync(full, 'utf8');
+      if (file === NETPLAN_DROPIN_FILENAME) {
+        result.dropinYaml = content;
+      }
+      const parsed = parseNetplanConfig(content);
+      if (parsed.renderer === 'NetworkManager') {
+        result.renderer = 'NetworkManager';
+      }
+      for (const [iface, info] of Object.entries(parsed.interfaces)) {
+        result.interfaces[iface] = {
+          ...info,
+          netplanManaged: true,
+        };
+      }
+    } catch {
+      // Skip unreadable files
+    }
+  }
+  return result;
+}
+
 app.get('/api/settings/network', requireAuth, async (_req, res) => {
   try {
-    const interfacesRaw = await si.networkInterfaces();
-    const interfaces = (interfacesRaw || [])
-      .filter((i) => !i.internal)
-      .map((i) => ({
-        iface: i.iface,
-        ip4: i.ip4 || '',
-        ip6: i.ip6 || '',
-        mac: i.mac || '',
-        speed: i.speed || 0,
-        operstate: i.operstate || 'unknown',
-      }));
+    const [interfacesRaw, routeOut, addrOut] = await Promise.all([
+      si.networkInterfaces(),
+      execFileAsync('ip', ['route', 'show', 'default'], { timeout: 3000 }).then((r) => r.stdout).catch(() => ''),
+      execFileAsync('ip', ['-o', '-f', 'inet', 'addr', 'show'], { timeout: 3000 }).then((r) => r.stdout).catch(() => ''),
+    ]);
+
+    const routeInfo = parseIpRouteDefaultGateway(routeOut);
+    const addrInfo = parseIpAddrPrefix(addrOut);
+    const netplanState = readHostNetplanState();
 
     let dnsServers = [];
     try {
@@ -4421,6 +4472,29 @@ app.get('/api/settings/network', requireAuth, async (_req, res) => {
       dnsServers = [];
     }
 
+    const interfaces = (interfacesRaw || [])
+      .filter((i) => !i.internal)
+      .map((i) => {
+        const np = netplanState.interfaces[i.iface];
+        const liveAddr = addrInfo[i.iface];
+        const liveGateway = routeInfo.byIface[i.iface] || '';
+        const mode = np?.mode || 'dhcp';
+        return {
+          iface: i.iface,
+          ip4: i.ip4 || liveAddr?.address || '',
+          ip6: i.ip6 || '',
+          mac: i.mac || '',
+          speed: i.speed || 0,
+          operstate: i.operstate || 'unknown',
+          editable: isEditableNetworkInterface(i.iface),
+          mode,
+          prefixLength: np?.prefixLength || liveAddr?.prefixLength || 24,
+          gateway: np?.gateway || liveGateway || '',
+          dnsServers: np?.dnsServers?.length ? np.dnsServers : dnsServers.slice(0, 3),
+          netplanManaged: Boolean(np?.netplanManaged),
+        };
+      });
+
     let ufw = { available: false, active: false, rules: [] };
     try {
       const { stdout } = await execFileAsync('ufw', ['status', 'numbered'], { timeout: 4000 });
@@ -4430,9 +4504,136 @@ app.get('/api/settings/network', requireAuth, async (_req, res) => {
       ufw = { available: false, active: false, rules: [] };
     }
 
-    return res.json({ interfaces, dnsServers, ufw });
+    return res.json({
+      interfaces,
+      dnsServers,
+      netplanAvailable: netplanState.available,
+      ufw,
+    });
   } catch (err) {
     return res.status(500).json({ error: `Failed to query network configuration: ${err.message}` });
+  }
+});
+
+app.post('/api/settings/network/ip', requireAuth, async (req, res) => {
+  let validated;
+  try {
+    validated = validateNetworkConfigInput(req.body || {});
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  let interfacesRaw = [];
+  try {
+    interfacesRaw = await si.networkInterfaces();
+  } catch {
+    interfacesRaw = [];
+  }
+  const targetIface = (interfacesRaw || []).find((i) => !i.internal && i.iface === validated.iface);
+  if (!targetIface) {
+    return res.status(404).json({ error: `Network interface "${validated.iface}" was not found on this host.` });
+  }
+
+  const netplanState = readHostNetplanState();
+  if (!netplanState.available) {
+    return res.status(501).json({
+      error: 'Netplan (/etc/netplan) is not available on this host. Configure the IP in your OS network manager or set a DHCP reservation on your router.',
+    });
+  }
+
+  try {
+    await execFileAsync('which', ['netplan'], { timeout: 3000 });
+  } catch {
+    return res.status(501).json({
+      error: 'The netplan command is not installed on this host. Configure the IP manually or via your router DHCP reservation.',
+    });
+  }
+
+  const nextYaml = buildAetherNetplanYaml(validated, {
+    existingYaml: netplanState.dropinYaml,
+    renderer: netplanState.renderer,
+  });
+
+  const hadPrevious = fs.existsSync(NETPLAN_DROPIN_PATH);
+  const previousContent = hadPrevious ? fs.readFileSync(NETPLAN_DROPIN_PATH, 'utf8') : '';
+  const tmpPath = `${NETPLAN_DROPIN_PATH}.tmp.${process.pid}`;
+
+  const restoreBackup = () => {
+    try {
+      if (hadPrevious) {
+        fs.writeFileSync(NETPLAN_DROPIN_PATH, previousContent, { mode: 0o600 });
+        fs.chmodSync(NETPLAN_DROPIN_PATH, 0o600);
+      } else if (fs.existsSync(NETPLAN_DROPIN_PATH)) {
+        fs.unlinkSync(NETPLAN_DROPIN_PATH);
+      }
+    } catch {
+      // Best-effort rollback
+    }
+  };
+
+  try {
+    fs.writeFileSync(tmpPath, nextYaml, { mode: 0o600 });
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, NETPLAN_DROPIN_PATH);
+
+    // Validate Netplan YAML strictly before applying
+    await execFileAsync('netplan', ['generate'], { timeout: 15000 });
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup failure
+    }
+    restoreBackup();
+    const details = err.stderr || err.message || 'Invalid Netplan configuration.';
+    return res.status(400).json({ error: `Netplan validation failed and was rolled back: ${details}` });
+  }
+
+  const currentIp = String(targetIface.ip4 || '').trim();
+  const targetIp = validated.mode === 'static' ? validated.address : currentIp;
+  const ipChanged = validated.mode === 'static' && Boolean(currentIp) && currentIp !== targetIp;
+  const reqProto = req.protocol === 'https' ? 'https' : 'http';
+  const redirectUrl = validated.mode === 'static' ? `${reqProto}://${validated.address}:${PORT}` : '';
+
+  if (ipChanged || validated.mode === 'dhcp') {
+    const modeLabel =
+      validated.mode === 'static'
+        ? `static IP ${validated.address}/${validated.prefixLength}`
+        : 'DHCP (automatic IP)';
+    res.json({
+      ok: true,
+      config: validated,
+      ipChanged: validated.mode === 'dhcp' || ipChanged,
+      redirectUrl,
+      message:
+        validated.mode === 'static'
+          ? `Applying ${modeLabel} on ${validated.iface}. Reconnect at ${redirectUrl} in a few seconds.`
+          : `Switching ${validated.iface} back to DHCP. Check your router or server console if the IP address changes.`,
+    });
+    setTimeout(() => {
+      execFile('netplan', ['apply'], { timeout: 25000 }, (applyErr) => {
+        if (applyErr) {
+          console.error('netplan apply failed:', applyErr.message);
+        }
+      });
+    }, 450);
+    return;
+  }
+
+  try {
+    await execFileAsync('netplan', ['apply'], { timeout: 25000 });
+    return res.json({
+      ok: true,
+      config: validated,
+      ipChanged: false,
+      redirectUrl,
+      message: `Saved and applied static IP settings on ${validated.iface}.`,
+    });
+  } catch (err) {
+    restoreBackup();
+    return res.status(500).json({
+      error: `Failed to apply Netplan configuration (previous config restored): ${err.stderr || err.message}`,
+    });
   }
 });
 

@@ -7,6 +7,8 @@ import { CURRENT_APP_VERSION } from '../data/changelog';
 import {
   AlertEventKey,
   AppCatalogTemplate,
+  ApplyNetworkIpPayload,
+  ApplyNetworkIpResponse,
   AppOverride,
   AuthMeResponse,
   AuthStatus,
@@ -199,6 +201,12 @@ let mockNetworkData: NetworkFirewallData = {
       mac: '98:2d:c4:18:4a:10',
       speed: 2500,
       operstate: 'up',
+      editable: true,
+      mode: 'dhcp',
+      prefixLength: 24,
+      gateway: '192.168.1.1',
+      dnsServers: ['1.1.1.1', '9.9.9.9'],
+      netplanManaged: true,
     },
     {
       iface: 'docker0',
@@ -207,9 +215,16 @@ let mockNetworkData: NetworkFirewallData = {
       mac: '02:42:ab:91:3f:04',
       speed: 10000,
       operstate: 'up',
+      editable: false,
+      mode: 'static',
+      prefixLength: 16,
+      gateway: '',
+      dnsServers: [],
+      netplanManaged: false,
     },
   ],
   dnsServers: ['1.1.1.1', '9.9.9.9'],
+  netplanAvailable: true,
   ufw: {
     available: true,
     active: true,
@@ -2381,6 +2396,94 @@ export async function fetchNetworkAndFirewall(): Promise<NetworkFirewallData> {
     return structuredClone(mockNetworkData);
   }
   return apiFetch<NetworkFirewallData>('/api/settings/network');
+}
+
+function isSimpleValidIpv4(ip: string): boolean {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^(?:0|[1-9]\d{0,2})$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+export async function applyNetworkIpConfig(
+  payload: ApplyNetworkIpPayload,
+): Promise<ApplyNetworkIpResponse> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 280));
+    const idx = mockNetworkData.interfaces.findIndex((i) => i.iface === payload.iface);
+    if (idx === -1) {
+      throw new Error(`Network interface "${payload.iface}" was not found.`);
+    }
+    const existing = mockNetworkData.interfaces[idx];
+    if (payload.mode === 'static') {
+      const addr = (payload.address || '').trim();
+      const gw = (payload.gateway || '').trim();
+      const prefix = Number(payload.prefixLength ?? 24);
+      if (!isSimpleValidIpv4(addr)) throw new Error('Enter a valid IPv4 address.');
+      if (!isSimpleValidIpv4(gw)) throw new Error('Enter a valid default gateway IPv4 address.');
+      if (addr === gw) throw new Error('IPv4 address and default gateway cannot match.');
+      const dnsList = (payload.dnsServers || []).map((d) => d.trim()).filter(Boolean);
+      if (dnsList.some((d) => !isSimpleValidIpv4(d))) {
+        throw new Error('All DNS servers must be valid IPv4 addresses.');
+      }
+      const ipChanged = existing.ip4 !== addr;
+      const port = mockSettings.general.port || 8080;
+      const redirectUrl = `http://${addr}:${port}`;
+      mockNetworkData.interfaces[idx] = {
+        ...existing,
+        mode: 'static',
+        ip4: addr,
+        prefixLength: prefix,
+        gateway: gw,
+        dnsServers: dnsList,
+        netplanManaged: true,
+      };
+      if (dnsList.length > 0) {
+        mockNetworkData.dnsServers = dnsList;
+      }
+      mockStats.ipAddress = addr;
+      return {
+        ok: true,
+        config: {
+          iface: payload.iface,
+          mode: 'static',
+          address: addr,
+          prefixLength: prefix,
+          gateway: gw,
+          dnsServers: dnsList,
+        },
+        ipChanged,
+        redirectUrl,
+        message: ipChanged
+          ? `Static IP ${addr}/${prefix} saved (preview mode). On Ubuntu Server, reconnect at ${redirectUrl}.`
+          : `Static IP ${addr}/${prefix} updated on ${payload.iface} (preview mode).`,
+      };
+    }
+
+    mockNetworkData.interfaces[idx] = {
+      ...existing,
+      mode: 'dhcp',
+      netplanManaged: true,
+    };
+    return {
+      ok: true,
+      config: {
+        iface: payload.iface,
+        mode: 'dhcp',
+        address: existing.ip4,
+        prefixLength: existing.prefixLength || 24,
+        gateway: existing.gateway || '192.168.1.1',
+        dnsServers: existing.dnsServers || [],
+      },
+      ipChanged: false,
+      redirectUrl: '',
+      message: `Switched ${payload.iface} to DHCP (automatic IP) (preview mode).`,
+    };
+  }
+
+  return apiFetch<ApplyNetworkIpResponse>('/api/settings/network/ip', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function mutateUfwRule(params: {

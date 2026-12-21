@@ -66,6 +66,7 @@ import { ConfirmActionModal } from './ConfirmActionModal';
 import { GpuDriverCard } from './GpuDriverCard';
 import { MobileAlertsCard } from './MobileAlertsCard';
 import { MobileDevicesCard } from './MobileDevicesCard';
+import { NetworkIpConfigCard } from './NetworkIpConfigCard';
 
 export type SettingsTabKey =
   | 'general'
@@ -1229,38 +1230,40 @@ export function SystemSettingsModal({
             {/* TAB 3: NETWORK & FIREWALL */}
             {activeTab === 'network' && (
               <div className="space-y-6">
-                <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-display text-base font-semibold text-[#E4E2E6]">
-                      Network Interfaces & DNS
-                    </h3>
-                    <span className="font-mono text-xs text-[#9E9FA8]">
-                      DNS: {(netData?.dnsServers || []).join(', ') || '1.1.1.1'}
-                    </span>
-                  </div>
-                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {(netData?.interfaces || []).map((nic) => (
-                      <div
-                        key={nic.iface}
-                        className="rounded-2xl border border-white/[0.14] bg-white/[0.055] p-4"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-sm font-semibold text-[#E4E2E6]">
-                            {nic.iface}
-                          </span>
-                          <span className="rounded-full bg-[#21422C] px-2.5 py-0.5 text-[10px] font-medium text-[#A6D5B0]">
-                            {nic.operstate} {nic.speed ? `· ${nic.speed} Mbps` : ''}
-                          </span>
-                        </div>
-                        <div className="mt-2 space-y-1 font-mono text-xs text-[#C4C6D0]">
-                          <div>IPv4: {nic.ip4 || '—'}</div>
-                          <div className="truncate">IPv6: {nic.ip6 || '—'}</div>
-                          <div>MAC: {nic.mac || '—'}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <NetworkIpConfigCard
+                  netData={netData}
+                  onRefresh={async () => {
+                    const fresh = await fetchNetworkAndFirewall();
+                    setNetData(fresh);
+                  }}
+                  onUpdated={(res) => {
+                    setNetData((prev) => {
+                      if (!prev) return prev;
+                      const nextInterfaces = prev.interfaces.map((nic) =>
+                        nic.iface === res.config.iface
+                          ? {
+                              ...nic,
+                              mode: res.config.mode,
+                              ip4: res.config.mode === 'static' ? res.config.address : nic.ip4,
+                              prefixLength: res.config.prefixLength,
+                              gateway: res.config.gateway,
+                              dnsServers: res.config.dnsServers,
+                              netplanManaged: true,
+                            }
+                          : nic,
+                      );
+                      return {
+                        ...prev,
+                        interfaces: nextInterfaces,
+                        dnsServers:
+                          res.config.mode === 'static' && res.config.dnsServers.length > 0
+                            ? res.config.dnsServers
+                            : prev.dnsServers,
+                      };
+                    });
+                  }}
+                  onBanner={(type, text) => setBanner({ type, text })}
+                />
 
                 <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">

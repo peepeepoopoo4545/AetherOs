@@ -379,6 +379,8 @@ export interface SystemSettingsData {
   };
 }
 
+export type IpAssignmentMode = 'dhcp' | 'static';
+
 export interface NetworkInterfaceInfo {
   iface: string;
   ip4: string;
@@ -386,6 +388,12 @@ export interface NetworkInterfaceInfo {
   mac: string;
   speed: number;
   operstate: string;
+  editable?: boolean;
+  mode?: IpAssignmentMode;
+  prefixLength?: number;
+  gateway?: string;
+  dnsServers?: string[];
+  netplanManaged?: boolean;
 }
 
 export interface UfwRule {
@@ -398,11 +406,36 @@ export interface UfwRule {
 export interface NetworkFirewallData {
   interfaces: NetworkInterfaceInfo[];
   dnsServers: string[];
+  netplanAvailable?: boolean;
   ufw: {
     available: boolean;
     active: boolean;
     rules: UfwRule[];
   };
+}
+
+export interface ApplyNetworkIpPayload {
+  iface: string;
+  mode: IpAssignmentMode;
+  address?: string;
+  prefixLength?: number;
+  gateway?: string;
+  dnsServers?: string[];
+}
+
+export interface ApplyNetworkIpResponse {
+  ok: boolean;
+  config: {
+    iface: string;
+    mode: IpAssignmentMode;
+    address: string;
+    prefixLength: number;
+    gateway: string;
+    dnsServers: string[];
+  };
+  ipChanged: boolean;
+  redirectUrl: string;
+  message: string;
 }
 
 export interface CloudflareTunnelStatus {
