@@ -17,9 +17,53 @@ export interface ReleaseNote {
   entries: ChangelogEntry[];
 }
 
-export const CURRENT_APP_VERSION = '1.6.0';
+export const CURRENT_APP_VERSION = '1.6.1';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.6.1',
+    releaseDate: '2026-12-21',
+    title: 'Orbit — App Folders, Static IP Control & Tether Polish',
+    codename: 'Orbit',
+    summary:
+      'AetherOS V1.6.1 "Orbit" introduces drag-and-drop app folders to keep large server stacks tidy, DHCP and static/reserved IP switching with Netplan rollback safety, native-Android-friendly Tether pairing upgrades, and a Crafty Controller volume permission fix.',
+    highlights: [
+      'Named app folders with drag-and-drop organization, mini icon previews, accent dots, and keyboard/touch Move menus',
+      'Switch between DHCP and Static / Reserved IP addresses in Settings → Network & Firewall with Netplan rollback',
+      'Native Android Tether upgrades: persistent serverId, admin/readonly token scopes, /api/auth/me, and /api/mobile/summary',
+      'Fixed Crafty Controller installs by adding the missing /crafty/import mount and repairing 1000:0 bind-mount permissions',
+    ],
+    entries: [
+      {
+        category: 'feature',
+        title: 'Drag-and-Drop App Folders & Organization',
+        description:
+          'Create named folders with accent color swatches, drag app cards directly into folders (or drag back out inside a folder view), rename or delete folders safely without uninstalling containers, and move apps on touch or keyboard via the card folder menu. Folders persist in localStorage and sync across devices via /api/settings/folders.',
+        tag: 'UI',
+      },
+      {
+        category: 'feature',
+        title: 'DHCP & Static / Reserved IP Switching',
+        description:
+          'Added IP configuration inside Settings → Network & Firewall to toggle physical interfaces between automatic DHCP and static IPv4 settings (address, subnet mask, gateway, DNS) backed by Netplan v2 drop-ins (/etc/netplan/99-aetheros-network.yaml) with validation and automatic rollback.',
+        tag: 'Network',
+      },
+      {
+        category: 'feature',
+        title: 'Native Android Tether Pairing Enhancements',
+        description:
+          'Added a persistent serverId UUID exposed in GET /api/health and QR pairing payloads, optional "admin" | "readonly" device token scopes enforced on REST and WebSocket terminal, GET /api/auth/me, lightweight GET /api/mobile/summary for home-screen widgets, absent-Origin WebSocket auth for native clients, and copyable Token / Pairing JSON fallbacks.',
+        tag: 'Mobile',
+      },
+      {
+        category: 'fix',
+        title: 'Crafty Controller Mount & Bind Permission Fix',
+        description:
+          'Added the missing /crafty/import host bind mount to the Crafty Controller catalog template and introduced automatic 1000:0 / 2775/664 ownership and permission repair inside managed appdata directories during install.',
+        tag: 'Apps',
+      },
+    ],
+  },
   {
     version: '1.6.0',
     releaseDate: '2026-12-20',

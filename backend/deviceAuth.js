@@ -56,7 +56,8 @@ export function isReadOnlyAllowedRequest(method, pathname) {
     rawPath === '/api/apps' ||
     rawPath === '/api/drives' ||
     rawPath === '/api/system/version' ||
-    rawPath === '/api/system/whats-new'
+    rawPath === '/api/system/whats-new' ||
+    rawPath === '/api/settings/folders'
   ) {
     return true;
   }
@@ -166,7 +167,7 @@ export function buildPairingPayload({
   token,
   hostname,
   serverId = '',
-  version = '1.6.0',
+  version = '1.6.1',
 }) {
   const safeLocal = validatePairingUrl(localUrl, { allowEmpty: true });
   const safeRemote = validatePairingUrl(remoteUrl, { allowEmpty: true });
@@ -185,7 +186,7 @@ export function buildPairingPayload({
     token,
     name: String(hostname || 'AetherOS').trim() || 'AetherOS',
     serverId: String(serverId || '').trim(),
-    version: String(version || '1.6.0'),
+    version: String(version || '1.6.1'),
   };
 }
 

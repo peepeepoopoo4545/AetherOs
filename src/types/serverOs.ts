@@ -573,3 +573,11 @@ export interface NotificationSettingsData {
   history: AlertHistoryEntry[];
 }
 
+export type AppFolderColor = 'lavender' | 'sage' | 'ocean' | 'terracotta' | 'amber' | 'slate';
+
+export interface AppFolder {
+  id: string;
+  name: string;
+  color?: AppFolderColor;
+  appKeys: string[];
+}

@@ -26,6 +26,7 @@ import { CURRENT_APP_VERSION } from './data/changelog';
 import {
   acknowledgeWhatsNew,
   createAppBackup,
+  fetchAppFolders,
   fetchAppLogs,
   fetchAuthStatus,
   fetchDrives,
@@ -40,6 +41,7 @@ import {
   loginAdmin,
   logoutAdmin,
   performAppAction,
+  saveAppFolders,
   saveAppOverride,
   saveAppearanceAccent,
   saveAppearanceAnimations,
@@ -57,6 +59,7 @@ import { applyMaterialAccent, MATERIAL_ACCENTS } from './theme/materialYou';
 import { applyUiStyle, UI_STYLES } from './theme/uiStyles';
 import {
   AppCatalogTemplate,
+  AppFolder,
   AppOverride,
   AuthStatus,
   InstalledApp,
@@ -70,6 +73,7 @@ import {
   UiStyleKey,
   WhatsNewState,
 } from './types/serverOs';
+import { loadFoldersFromStorage, normalizeFolders, saveFoldersToStorage } from './utils/appFolders';
 import { shouldShowWhatsNew } from './utils/releaseNotes';
 
 const WALLPAPER_URL = '/src/assets/images/liquid_glass_wallpaper_1797634119845.jpg';
@@ -123,6 +127,7 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<AppFilterMode>('all');
+  const [appFolders, setAppFolders] = useState<AppFolder[]>(() => loadFoldersFromStorage());
   const [storeOpen, setStoreOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -203,6 +208,13 @@ export default function App() {
     saveAppearanceAnimations(enabled).catch(() => {});
   }, []);
 
+  const handleChangeAppFolders = useCallback((nextFolders: AppFolder[]) => {
+    const normalized = normalizeFolders(nextFolders);
+    setAppFolders(normalized);
+    saveFoldersToStorage(normalized);
+    saveAppFolders(normalized).catch(() => {});
+  }, []);
+
   const closeAllWorkspaceModals = useCallback(() => {
     setSettingsOpen(false);
     setStoreOpen(false);
@@ -249,6 +261,11 @@ export default function App() {
       setApps(nextApps);
       setApiError(null);
       fetchSystemSettings().then(applySettingsSnapshot).catch(() => {});
+      fetchAppFolders()
+        .then((folders) => {
+          setAppFolders(folders);
+        })
+        .catch(() => {});
       fetchDrives()
         .then((d) => {
           if (d?.appsBaseDir) setAppsBaseDir(d.appsBaseDir);
@@ -709,6 +726,8 @@ export default function App() {
                     onOpenStore={() => setStoreOpen(true)}
                     onOpenWebUiPreview={(app) => setWebUiPreviewApp(app)}
                     isMockMode={IS_MOCK_MODE}
+                    folders={appFolders}
+                    onChangeFolders={handleChangeAppFolders}
                   />
                 </>
               )}

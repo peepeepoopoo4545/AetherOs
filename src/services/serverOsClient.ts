@@ -7,6 +7,7 @@ import { CURRENT_APP_VERSION } from '../data/changelog';
 import {
   AlertEventKey,
   AppCatalogTemplate,
+  AppFolder,
   ApplyNetworkIpPayload,
   ApplyNetworkIpResponse,
   AppOverride,
@@ -2141,8 +2142,8 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'feat(mobile): QR pairing, push alerts & PWA support (v1.6.0)',
-      latestDate: '2026-12-20T12:00:00Z',
+        : 'feat(apps): drag-and-drop folders, static IP switching & Android polish (v1.6.1)',
+      latestDate: '2026-12-21T16:00:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
       ...whatsNew,
     };
@@ -3069,3 +3070,30 @@ export async function sendTestNotification(): Promise<{
   }>('/api/notifications/test', { method: 'POST' });
 }
 
+export async function fetchAppFolders(): Promise<AppFolder[]> {
+  if (IS_MOCK_MODE) {
+    const { loadFoldersFromStorage } = await import('../utils/appFolders');
+    return loadFoldersFromStorage();
+  }
+  const res = await apiFetch<{ folders: AppFolder[] }>('/api/settings/folders');
+  const { normalizeFolders, saveFoldersToStorage } = await import('../utils/appFolders');
+  const normalized = normalizeFolders(res.folders);
+  saveFoldersToStorage(normalized);
+  return normalized;
+}
+
+export async function saveAppFolders(folders: AppFolder[]): Promise<AppFolder[]> {
+  const { normalizeFolders, saveFoldersToStorage } = await import('../utils/appFolders');
+  const normalized = normalizeFolders(folders);
+  saveFoldersToStorage(normalized);
+  if (IS_MOCK_MODE) {
+    return normalized;
+  }
+  const res = await apiFetch<{ ok: boolean; folders: AppFolder[] }>('/api/settings/folders', {
+    method: 'PUT',
+    body: JSON.stringify({ folders: normalized }),
+  });
+  const saved = normalizeFolders(res.folders);
+  saveFoldersToStorage(saved);
+  return saved;
+}

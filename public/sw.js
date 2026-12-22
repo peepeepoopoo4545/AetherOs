@@ -1,6 +1,6 @@
-// AetherOS minimal static-shell service worker (v1.6.0 Tether)
+// AetherOS minimal static-shell service worker (v1.6.1 Orbit)
 // Safety invariant: NEVER cache /api/*, WebSocket upgrades, or non-GET requests.
-const CACHE_NAME = 'aetheros-shell-v1.6.0';
+const CACHE_NAME = 'aetheros-shell-v1.6.1';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',

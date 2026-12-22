@@ -3835,7 +3835,7 @@ function readLocalAppVersion() {
   } catch {
     // Ignore unreadable package.json
   }
-  return '1.6.0';
+  return '1.6.1';
 }
 
 function readJustUpdatedMarker() {
@@ -4346,6 +4346,67 @@ app.post('/api/settings/appearance', requireAuth, (req, res) => {
     uiStyle: next.uiStyle,
     animationsEnabled: next.animationsEnabled !== false,
   });
+});
+
+const VALID_APP_FOLDER_COLORS = ['lavender', 'sage', 'ocean', 'terracotta', 'amber', 'slate'];
+
+function sanitizeAppFolders(raw) {
+  if (!Array.isArray(raw)) {
+    throw new Error('folders must be an array.');
+  }
+  const seenIds = new Set();
+  const claimedKeys = new Set();
+  const result = [];
+  for (const item of raw) {
+    if (result.length >= 32) break;
+    if (!item || typeof item !== 'object') continue;
+    const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+    const safeId = rawId && /^[a-zA-Z0-9_-]{1,64}$/.test(rawId)
+      ? rawId
+      : `fld-${crypto.randomUUID().slice(0, 12)}`;
+    if (seenIds.has(safeId)) continue;
+    const name = typeof item.name === 'string'
+      ? item.name.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+    if (!name || name.length > 40) continue;
+    const color = typeof item.color === 'string' && VALID_APP_FOLDER_COLORS.includes(item.color)
+      ? item.color
+      : 'lavender';
+    const rawKeys = Array.isArray(item.appKeys) ? item.appKeys : [];
+    const appKeys = [];
+    for (const key of rawKeys) {
+      if (appKeys.length >= 200) break;
+      if (typeof key !== 'string') continue;
+      const normalized = key.trim().replace(/^\//, '').toLowerCase();
+      if (!normalized || normalized.length > 128 || claimedKeys.has(normalized)) continue;
+      claimedKeys.add(normalized);
+      appKeys.push(normalized);
+    }
+    seenIds.add(safeId);
+    result.push({ id: safeId, name, color, appKeys });
+  }
+  return result;
+}
+
+app.get('/api/settings/folders', requireAuth, (_req, res) => {
+  const settings = getSettings();
+  let folders = [];
+  try {
+    folders = Array.isArray(settings.appFolders) ? sanitizeAppFolders(settings.appFolders) : [];
+  } catch {
+    folders = [];
+  }
+  return res.json({ folders });
+});
+
+app.put('/api/settings/folders', requireAuth, (req, res) => {
+  try {
+    const folders = sanitizeAppFolders(req.body?.folders);
+    updateSettings({ appFolders: folders });
+    return res.json({ ok: true, folders });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
 });
 
 app.post('/api/settings/password', requireAuth, (req, res) => {
