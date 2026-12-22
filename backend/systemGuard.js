@@ -364,21 +364,111 @@ export function removeAetherSmbShare(smbConf, shareName) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
+export function ensureGlobalSmbSettings(smbConf, { requireGuestMap = false } = {}) {
+  const raw = String(smbConf || '');
+  const hasGlobal = /^\s*\[global\]\s*$/im.test(raw);
+  if (!hasGlobal) {
+    const lines = [
+      '[global]',
+      '   workgroup = WORKGROUP',
+      '   server min protocol = SMB2',
+      '   disable netbios = no',
+      ...(requireGuestMap ? ['   map to guest = bad user', '   usershare allow guests = yes'] : []),
+    ];
+    const trimmed = raw.trim();
+    return trimmed ? `${lines.join('\n')}\n\n${trimmed}\n` : `${lines.join('\n')}\n`;
+  }
+
+  const lines = raw.split(/\r?\n/);
+  const globalStart = lines.findIndex((l) => /^\s*\[global\]\s*$/i.test(l));
+  let globalEnd = lines.length;
+  for (let i = globalStart + 1; i < lines.length; i++) {
+    if (/^\s*\[[^\]]+\]\s*$/.test(lines[i])) {
+      globalEnd = i;
+      break;
+    }
+  }
+
+  const section = lines.slice(globalStart + 1, globalEnd);
+  const setOrReplaceDirective = (key, value) => {
+    const keyRe = new RegExp(`^\\s*${key.replace(/\s+/g, '\\s+')}\\s*=`, 'i');
+    const idx = section.findIndex((l) => keyRe.test(l));
+    if (idx >= 0) {
+      section[idx] = `   ${key} = ${value}`;
+    } else {
+      section.push(`   ${key} = ${value}`);
+    }
+  };
+  const hasActiveDirective = (key) => {
+    const keyRe = new RegExp(`^\\s*${key.replace(/\s+/g, '\\s+')}\\s*=`, 'i');
+    return section.some((l) => keyRe.test(l));
+  };
+
+  if (!hasActiveDirective('workgroup')) {
+    setOrReplaceDirective('workgroup', 'WORKGROUP');
+  }
+  // Ensure Windows 10/11 can negotiate SMB2/SMB3 cleanly (never leave SMB1-only or disabled)
+  const minProtoIdx = section.findIndex((l) => /^\s*server\s+min\s+protocol\s*=/i.test(l));
+  if (minProtoIdx >= 0 && /\b(core|lanman1|nt1)\b/i.test(section[minProtoIdx])) {
+    section[minProtoIdx] = '   server min protocol = SMB2';
+  } else if (minProtoIdx < 0) {
+    setOrReplaceDirective('server min protocol', 'SMB2');
+  }
+  // Re-enable NetBIOS browsing if explicitly disabled so older/LAN discovery works
+  const disableNbIdx = section.findIndex((l) => /^\s*disable\s+netbios\s*=/i.test(l));
+  if (disableNbIdx >= 0 && /\byes\b/i.test(section[disableNbIdx])) {
+    section[disableNbIdx] = '   disable netbios = no';
+  }
+  if (requireGuestMap) {
+    setOrReplaceDirective('map to guest', 'bad user');
+    if (!hasActiveDirective('usershare allow guests')) {
+      setOrReplaceDirective('usershare allow guests', 'yes');
+    }
+  }
+
+  return [
+    ...lines.slice(0, globalStart + 1),
+    ...section,
+    ...lines.slice(globalEnd),
+  ].join('\n');
+}
+
+export function checkUfwAllowsSmb(ufwStatus) {
+  if (!ufwStatus || !ufwStatus.active) return true;
+  const rules = Array.isArray(ufwStatus.rules) ? ufwStatus.rules : [];
+  return rules.some((rule) => {
+    const action = String(rule.action || '').toUpperCase();
+    if (!action.startsWith('ALLOW')) return false;
+    const to = String(rule.to || '').toLowerCase();
+    return /\bsamba\b/.test(to) || /^445(?:\/tcp)?\b/.test(to) || /\bmicrosoft-ds\b/.test(to);
+  });
+}
+
 export function upsertAetherSmbShare(smbConf, share) {
   const safeName = validateSmbShareName(share.name);
   const cleaned = removeAetherSmbShare(smbConf, safeName).trimEnd();
-  const block = [
+  const isReadOnly = Boolean(share.readOnly);
+  const isGuestOk = Boolean(share.guestOk);
+  const blockLines = [
     `# --- AETHEROS_SHARE_START:${safeName} ---`,
     `[${safeName}]`,
     `   comment = ${String(share.comment || `AetherOS share (${safeName})`).replace(/[\r\n]/g, ' ')}`,
     `   path = ${String(share.path || '').replace(/[\r\n]/g, '')}`,
+    `   available = yes`,
     `   browseable = yes`,
-    `   read only = ${share.readOnly ? 'yes' : 'no'}`,
-    `   guest ok = ${share.guestOk ? 'yes' : 'no'}`,
+    `   writable = ${isReadOnly ? 'no' : 'yes'}`,
+    `   read only = ${isReadOnly ? 'yes' : 'no'}`,
+    `   guest ok = ${isGuestOk ? 'yes' : 'no'}`,
+    ...(isGuestOk
+      ? [`   public = yes`]
+      : [`   valid users = aether`, `   force user = aether`]),
     `   create mask = 0664`,
+    `   force create mode = 0664`,
     `   directory mask = 0775`,
+    `   force directory mode = 0775`,
     `# --- AETHEROS_SHARE_END:${safeName} ---`,
-  ].join('\n');
+  ];
+  const block = blockLines.join('\n');
 
   return cleaned ? `${cleaned}\n\n${block}\n` : `${block}\n`;
 }

@@ -484,6 +484,10 @@ export interface SmbShareItem {
 export interface SmbShareListResponse {
   installed: boolean;
   running: boolean;
+  nmbdRunning?: boolean;
+  ufwActive?: boolean;
+  firewallAllowsSmb?: boolean;
+  hasSambaUser?: boolean;
   serverIp: string;
   shares: SmbShareItem[];
 }

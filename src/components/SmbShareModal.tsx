@@ -1,6 +1,11 @@
-import { Check, Copy, FolderLock, Network, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, FolderLock, Network, RefreshCw, Trash2, X } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
-import { deleteSmbShare, fetchSmbShares, saveSmbShare } from '../services/serverOsClient';
+import {
+  deleteSmbShare,
+  fetchSmbShares,
+  repairSmbShares,
+  saveSmbShare,
+} from '../services/serverOsClient';
 import { SmbShareListResponse } from '../types/serverOs';
 
 interface SmbShareModalProps {
@@ -22,14 +27,19 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
   const [guestOk, setGuestOk] = useState(false);
   const [smbPassword, setSmbPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [repairing, setRepairing] = useState(false);
   const [removingName, setRemovingName] = useState<string | null>(null);
   const [uncResult, setUncResult] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setNotice(null);
+    setWarning(null);
     setUncResult(null);
     setSmbPassword('');
     if (folderPath) {
@@ -54,6 +64,8 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
     e.preventDefault();
     setSaving(true);
     setError(null);
+    setNotice(null);
+    setWarning(null);
     try {
       const res = await saveSmbShare({
         shareName,
@@ -65,11 +77,38 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
       });
       setShareState(res.state);
       setUncResult(res.uncPath);
+      if (res.firewallWarning) {
+        setWarning(res.firewallWarning);
+      }
       setSmbPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to configure SMB share.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRepair = async () => {
+    setRepairing(true);
+    setError(null);
+    setNotice(null);
+    setWarning(null);
+    try {
+      const res = await repairSmbShares();
+      setShareState(res.state);
+      if (res.firewallWarning) {
+        setWarning(res.firewallWarning);
+      } else {
+        setNotice(
+          res.repairedShares > 0
+            ? `Updated ${res.repairedShares} share${res.repairedShares === 1 ? '' : 's'}, restarted Samba, and verified firewall access.`
+            : 'Restarted Samba and verified firewall access.',
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to repair Samba configuration.');
+    } finally {
+      setRepairing(false);
     }
   };
 
@@ -85,6 +124,11 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
       setRemovingName(null);
     }
   };
+
+  const needsSambaPassword =
+    Boolean(shareState?.installed) && !guestOk && shareState?.hasSambaUser === false;
+  const firewallBlocked =
+    Boolean(shareState?.installed) && shareState?.firewallAllowsSmb === false;
 
   return (
     <div
@@ -123,11 +167,82 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
             </div>
           )}
 
+          {warning && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#F2C97D]/30 bg-[#332A19] px-4 py-3 text-xs text-[#FCE1A6]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{warning}</span>
+            </div>
+          )}
+
+          {notice && (
+            <div className="rounded-2xl border border-[#A6D5B0]/30 bg-[#1B3324] px-4 py-3 text-xs text-[#C2F1CB]">
+              {notice}
+            </div>
+          )}
+
+          {shareState && !shareState.installed && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#F2C97D]/30 bg-[#332A19] px-4 py-3 text-xs text-[#FCE1A6]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Samba is not installed on this host yet. Run{' '}
+                <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px] text-white">
+                  sudo apt-get install -y samba
+                </code>{' '}
+                on the server, then reopen this dialog.
+              </span>
+            </div>
+          )}
+
+          {shareState && shareState.installed && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.12] bg-white/[0.045] px-4 py-3 sm:flex-nowrap">
+              <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-[#C4C6D0]">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${shareState.running ? 'bg-[#8CD99B]' : 'bg-[#FFB4AB]'}`}
+                  />
+                  smbd: {shareState.running ? 'Running' : 'Stopped'}
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${shareState.nmbdRunning ? 'bg-[#8CD99B]' : 'bg-[#F2C97D]'}`}
+                  />
+                  nmbd: {shareState.nmbdRunning ? 'Running' : 'Inactive'}
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${firewallBlocked ? 'bg-[#FFB4AB]' : 'bg-[#8CD99B]'}`}
+                  />
+                  Firewall (445/tcp): {firewallBlocked ? 'Blocked' : 'Allowed'}
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${shareState.hasSambaUser ? 'bg-[#8CD99B]' : 'bg-[#F2C97D]'}`}
+                  />
+                  User aether: {shareState.hasSambaUser ? 'Ready' : 'No password set'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRepair}
+                disabled={repairing}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.14] bg-white/[0.09] px-3.5 py-2 text-[11px] font-medium text-[#E4E2E6] transition hover:bg-white/[0.16] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${repairing ? 'animate-spin' : ''}`} />
+                {repairing ? 'Repairing...' : 'Fix & Restart Samba'}
+              </button>
+            </div>
+          )}
+
           {uncResult && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#A6D5B0]/30 bg-[#1B3324] px-4 py-3 text-xs text-[#C2F1CB]">
               <div>
                 <p className="font-medium">SMB Share Active — Mount from Windows, macOS, or Linux:</p>
                 <p className="mt-1 font-mono text-sm font-semibold text-white">{uncResult}</p>
+                <p className="mt-1 text-[11px] text-[#A9D9B4]">
+                  {guestOk
+                    ? 'Guest access enabled. Note: Windows 11 may block unauthenticated guest shares unless you sign in with a password.'
+                    : 'Sign in on your PC with username "aether" and the Samba password you configured.'}
+                </p>
               </div>
               <button
                 type="button"
@@ -159,13 +274,24 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                 </label>
                 <input
                   type="password"
+                  required={needsSambaPassword}
                   value={smbPassword}
                   onChange={(e) => setSmbPassword(e.target.value)}
-                  placeholder="Optional (min 4 chars to set/update)"
+                  placeholder={
+                    needsSambaPassword
+                      ? 'Required (min 4 chars) to create user aether'
+                      : 'Optional (min 4 chars to set/update)'
+                  }
                   className="w-full rounded-xl border border-white/[0.14] bg-white/[0.11] px-3.5 py-2.5 text-sm text-[#E4E2E6] placeholder:text-[#7E808A] focus:border-[var(--md-primary)] focus:outline-none"
                 />
               </div>
             </div>
+
+            {needsSambaPassword && (
+              <p className="text-[11px] text-[#FCE1A6]">
+                No Samba password is set for <span className="font-mono">aether</span> yet. Enter a password above or enable Guest access so Windows/macOS can connect.
+              </p>
+            )}
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[#C4C6D0]">Description</label>
@@ -183,7 +309,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                   type="checkbox"
                   checked={readOnly}
                   onChange={(e) => setReadOnly(e.target.checked)}
-                  className="h-4 w-4 rounded accent-[var(--md-primary)]"
+                  className="h-4 w-4 appearance-auto rounded accent-[var(--md-primary)]"
                 />
                 Read-only share
               </label>
@@ -192,7 +318,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                   type="checkbox"
                   checked={guestOk}
                   onChange={(e) => setGuestOk(e.target.checked)}
-                  className="h-4 w-4 rounded accent-[var(--md-primary)]"
+                  className="h-4 w-4 appearance-auto rounded accent-[var(--md-primary)]"
                 />
                 Allow guest access (no credentials)
               </label>
@@ -201,7 +327,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
             <div className="flex justify-end pt-1">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || shareState?.installed === false}
                 className="inline-flex items-center gap-2 rounded-full bg-[var(--md-primary)] px-5 py-2.5 text-xs font-semibold text-[var(--md-on-primary)] transition hover:opacity-90 disabled:opacity-50"
               >
                 <FolderLock className="h-3.5 w-3.5" />
@@ -218,7 +344,7 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
               </h3>
               {shareState && (
                 <span className="text-[11px] text-[#9E9FA8]">
-                  smbd: {shareState.running ? 'Running' : shareState.installed ? 'Stopped' : 'Installs on first share'}
+                  smbd: {shareState.running ? 'Running' : shareState.installed ? 'Stopped' : 'Not installed'}
                 </span>
               )}
             </div>

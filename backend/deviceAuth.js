@@ -167,7 +167,7 @@ export function buildPairingPayload({
   token,
   hostname,
   serverId = '',
-  version = '1.6.1',
+  version = '1.6.2',
 }) {
   const safeLocal = validatePairingUrl(localUrl, { allowEmpty: true });
   const safeRemote = validatePairingUrl(remoteUrl, { allowEmpty: true });
@@ -186,7 +186,7 @@ export function buildPairingPayload({
     token,
     name: String(hostname || 'AetherOS').trim() || 'AetherOS',
     serverId: String(serverId || '').trim(),
-    version: String(version || '1.6.1'),
+    version: String(version || '1.6.2'),
   };
 }
 

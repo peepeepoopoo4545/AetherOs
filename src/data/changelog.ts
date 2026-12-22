@@ -17,9 +17,53 @@ export interface ReleaseNote {
   entries: ChangelogEntry[];
 }
 
-export const CURRENT_APP_VERSION = '1.6.1';
+export const CURRENT_APP_VERSION = '1.6.2';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.6.2',
+    releaseDate: '2026-12-21',
+    title: 'Harbor — SMB Reliability, Clean Drive Manager & Wipe/Mount',
+    codename: 'Harbor',
+    summary:
+      'AetherOS V1.6.2 "Harbor" fixes Samba/SMB share discovery and connectivity from Windows/macOS/Linux PCs, declutters the Drive Manager by hiding system mounts and OS partitions by default, and adds a safeguarded Wipe, Repartition & Mount workflow for data drives.',
+    highlights: [
+      'Fixed SMB/Samba sharing: SMB2+ global defaults, guest mapping, valid/force user rules, nmbd discovery, UFW firewall opening, and live modal diagnostics',
+      'Added one-click "Fix & Restart Samba" repair action for existing shares in the SMB modal',
+      'Hidden system mounts and OS partitions (/dev/loop*, /boot, /boot/efi, /, swap, /dev/sda3, LVM2_member) by default with an eye-icon toggle',
+      'Added Wipe, Repartition & Mount next to drives with typed confirmation, live mount-tree protection, and ext4/GPT formatting',
+    ],
+    entries: [
+      {
+        category: 'fix',
+        title: 'SMB / Samba Share Discovery, Firewall & Auth Fixes',
+        description:
+          'Automatically ensures [global] Samba defaults (workgroup = WORKGROUP, server min protocol = SMB2, disable netbios = no, and map to guest = bad user for guest shares), emits explicit available/writable/public or valid users/force user = aether directives, enables the aether Samba account, restarts nmbd alongside smbd, and opens Samba ports (445/tcp, 139/tcp, 137-138/udp) in UFW when active.',
+        tag: 'Storage',
+      },
+      {
+        category: 'feature',
+        title: 'Live SMB Diagnostics & One-Click Repair',
+        description:
+          'The Network Share (SMB) modal now displays live health indicators for smbd, nmbd, Firewall (445/tcp), and the aether Samba user, warns when a Samba password is missing, and includes a Fix & Restart Samba button (/api/shares/repair) to upgrade existing shares.',
+        tag: 'Storage',
+      },
+      {
+        category: 'improvement',
+        title: 'Clean Drive Manager with Hidden System Mounts Toggle',
+        description:
+          'Automatically hides loop/snap/squashfs mounts, /boot, /boot/efi, /, swap, small EFI partitions, parent disk containers, /dev/sda3 (default Ubuntu Server OS partition), and unmounted LVM2_member volumes by default. Use the eye-icon toggle to reveal them with locked system badges.',
+        tag: 'Storage',
+      },
+      {
+        category: 'feature',
+        title: 'Safeguarded Wipe, Repartition & Mount Workflow',
+        description:
+          'Added a Wipe & Mount button next to eligible drives that creates a fresh GPT partition table, formats ext4/xfs/btrfs/exfat, and mounts the drive cleanly behind a typed confirmation dialog, live lsblk subtree protection, and a format mutex lock.',
+        tag: 'Storage',
+      },
+    ],
+  },
   {
     version: '1.6.1',
     releaseDate: '2026-12-21',

@@ -267,6 +267,10 @@ let mockBackups: BackupEntry[] = [
 let mockSharesState: SmbShareListResponse = {
   installed: true,
   running: true,
+  nmbdRunning: true,
+  ufwActive: true,
+  firewallAllowsSmb: true,
+  hasSambaUser: true,
   serverIp: INITIAL_MOCK_STATS.ipAddress,
   shares: [
     {
@@ -2174,7 +2178,7 @@ export async function saveSmbShare(params: {
   guestOk: boolean;
   comment?: string;
   smbPassword?: string;
-}): Promise<{ uncPath: string; state: SmbShareListResponse }> {
+}): Promise<{ uncPath: string; state: SmbShareListResponse; firewallWarning?: string | null }> {
   const safeName = validateSmbShareName(params.shareName);
   const cleanPath = normalizePosixPath(params.folderPath);
   if (isCriticalSystemPath(cleanPath)) {
@@ -2195,30 +2199,74 @@ export async function saveSmbShare(params: {
       ...mockSharesState,
       installed: true,
       running: true,
+      nmbdRunning: true,
+      firewallAllowsSmb: true,
+      hasSambaUser: Boolean(mockSharesState.hasSambaUser || params.smbPassword?.trim()),
       shares: filtered,
     };
     return {
       uncPath: `\\\\${mockSharesState.serverIp}\\${safeName}`,
       state: structuredClone(mockSharesState),
+      firewallWarning: null,
     };
   }
 
-  const res = await apiFetch<{ uncPath: string; shares: SmbShareListResponse['shares'] }>(
-    '/api/shares',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        shareName: safeName,
-        folderPath: cleanPath,
-        readOnly: params.readOnly,
-        guestOk: params.guestOk,
-        comment: params.comment,
-        smbPassword: params.smbPassword,
-      }),
-    },
-  );
-  const latest = await fetchSmbShares();
-  return { uncPath: res.uncPath, state: latest };
+  const res = await apiFetch<{
+    uncPath: string;
+    shares: SmbShareListResponse['shares'];
+    state?: SmbShareListResponse;
+    firewallWarning?: string | null;
+  }>('/api/shares', {
+    method: 'POST',
+    body: JSON.stringify({
+      shareName: safeName,
+      folderPath: cleanPath,
+      readOnly: params.readOnly,
+      guestOk: params.guestOk,
+      comment: params.comment,
+      smbPassword: params.smbPassword,
+    }),
+  });
+  const latest = res.state ?? (await fetchSmbShares());
+  return {
+    uncPath: res.uncPath,
+    state: latest,
+    firewallWarning: res.firewallWarning ?? null,
+  };
+}
+
+export async function repairSmbShares(): Promise<{
+  repairedShares: number;
+  firewallWarning: string | null;
+  state: SmbShareListResponse;
+}> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 360));
+    mockSharesState = {
+      ...mockSharesState,
+      installed: true,
+      running: true,
+      nmbdRunning: true,
+      firewallAllowsSmb: true,
+    };
+    return {
+      repairedShares: mockSharesState.shares.length,
+      firewallWarning: null,
+      state: structuredClone(mockSharesState),
+    };
+  }
+  const res = await apiFetch<{
+    repairedShares: number;
+    firewallWarning?: string | null;
+    state: SmbShareListResponse;
+  }>('/api/shares/repair', {
+    method: 'POST',
+  });
+  return {
+    repairedShares: res.repairedShares,
+    firewallWarning: res.firewallWarning ?? null,
+    state: res.state,
+  };
 }
 
 export async function deleteSmbShare(name: string): Promise<SmbShareListResponse> {
@@ -2273,7 +2321,7 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'feat(apps): drag-and-drop folders, static IP switching & Android polish (v1.6.1)',
+        : 'fix(smb): firewall, guest map, nmbd discovery & wipe/mount tools (v1.6.2)',
       latestDate: '2026-12-21T16:00:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
       ...whatsNew,

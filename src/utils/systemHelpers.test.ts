@@ -3,6 +3,8 @@ import test from 'node:test';
 import * as yaml from 'js-yaml';
 import {
   applyResourceLimitsToCompose,
+  checkUfwAllowsSmb,
+  ensureGlobalSmbSettings,
   extractCloudflareTunnelToken,
   isLegacyPascalOrOlderNvidia,
   normalizeGithubRepo,
@@ -84,24 +86,78 @@ test('validateCustomLaunchUrl & resolveEffectiveWebUrl enforce http/https and ha
 
 test('upsertAetherSmbShare, parseAetherSmbShares, and removeAetherSmbShare manage blocks cleanly', () => {
   assert.equal(validateSmbShareName('media_pool'), 'media_pool');
+  assert.equal(validateSmbShareName('1tb-hdd'), '1tb-hdd');
   assert.throws(() => validateSmbShareName('bad share!'));
 
   const base = '[global]\n   workgroup = WORKGROUP\n';
-  const withShare = upsertAetherSmbShare(base, {
+  const withGuestGlobal = ensureGlobalSmbSettings(base, { requireGuestMap: true });
+  assert.ok(withGuestGlobal.includes('map to guest = bad user'));
+  assert.ok(withGuestGlobal.includes('server min protocol = SMB2'));
+  assert.ok(withGuestGlobal.includes('usershare allow guests = yes'));
+
+  const withShare = upsertAetherSmbShare(withGuestGlobal, {
+    name: '1tb-hdd',
+    path: '/mnt/1tb-hdd',
+    readOnly: false,
+    guestOk: true,
+    comment: '1TB Storage',
+  });
+  assert.ok(withShare.includes('available = yes'));
+  assert.ok(withShare.includes('writable = yes'));
+  assert.ok(withShare.includes('public = yes'));
+  assert.ok(!withShare.includes('valid users = aether'));
+
+  const withAuthShare = upsertAetherSmbShare(base, {
     name: 'media_pool',
     path: '/mnt/pool/media',
     readOnly: false,
-    guestOk: true,
+    guestOk: false,
     comment: 'Media Library',
   });
+  assert.ok(withAuthShare.includes('valid users = aether'));
+  assert.ok(withAuthShare.includes('force user = aether'));
+  assert.ok(withAuthShare.includes('force create mode = 0664'));
+  assert.ok(withAuthShare.includes('force directory mode = 0775'));
+
   const parsed = parseAetherSmbShares(withShare);
   assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].path, '/mnt/pool/media');
+  assert.equal(parsed[0].name, '1tb-hdd');
+  assert.equal(parsed[0].path, '/mnt/1tb-hdd');
   assert.equal(parsed[0].guestOk, true);
 
-  const removed = removeAetherSmbShare(withShare, 'media_pool');
+  const removed = removeAetherSmbShare(withShare, '1tb-hdd');
   assert.equal(parseAetherSmbShares(removed).length, 0);
   assert.ok(removed.includes('[global]'));
+});
+
+test('ensureGlobalSmbSettings upgrades legacy SMB1 settings and creates [global] when missing', () => {
+  const legacy = '[global]\n   server min protocol = NT1\n   disable netbios = yes\n[existing]\n   path = /srv/x\n';
+  const upgraded = ensureGlobalSmbSettings(legacy, { requireGuestMap: false });
+  assert.ok(upgraded.includes('workgroup = WORKGROUP'));
+  assert.ok(upgraded.includes('server min protocol = SMB2'));
+  assert.ok(upgraded.includes('disable netbios = no'));
+  assert.ok(upgraded.includes('[existing]'));
+  assert.ok(!upgraded.includes('map to guest = bad user'));
+
+  const created = ensureGlobalSmbSettings('', { requireGuestMap: true });
+  assert.ok(created.includes('[global]'));
+  assert.ok(created.includes('map to guest = bad user'));
+});
+
+test('checkUfwAllowsSmb detects inactive firewall, Samba profile, and port 445/tcp rules', () => {
+  assert.equal(checkUfwAllowsSmb({ active: false, rules: [] }), true);
+  assert.equal(
+    checkUfwAllowsSmb({ active: true, rules: [{ num: 1, to: '22/tcp', action: 'ALLOW IN', from: 'Anywhere' }] }),
+    false,
+  );
+  assert.equal(
+    checkUfwAllowsSmb({ active: true, rules: [{ num: 2, to: 'Samba', action: 'ALLOW IN', from: 'Anywhere' }] }),
+    true,
+  );
+  assert.equal(
+    checkUfwAllowsSmb({ active: true, rules: [{ num: 3, to: '445/tcp', action: 'ALLOW IN', from: '192.168.0.0/24' }] }),
+    true,
+  );
 });
 
 test('parseDockerStatsOutput parses CPU % and MiB/GiB memory measurements', () => {

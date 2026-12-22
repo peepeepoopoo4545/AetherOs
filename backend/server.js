@@ -53,6 +53,8 @@ import {
 } from './hubHelper.js';
 import {
   applyResourceLimitsToCompose,
+  checkUfwAllowsSmb,
+  ensureGlobalSmbSettings,
   extractCloudflareTunnelToken,
   normalizeGithubRepo,
   parseAetherSmbShares,
@@ -3581,36 +3583,142 @@ app.get('/api/files/download', requireAuth, (req, res) => {
 });
 
 // --- Protected Samba (SMB) Network Shares ---
+async function isSmbBinaryInstalled() {
+  try {
+    await execFileAsync('which', ['smbd'], { timeout: 2000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isSystemdServiceActive(serviceName) {
+  try {
+    const { stdout } = await execFileAsync('systemctl', ['is-active', serviceName], { timeout: 2000 });
+    return stdout.trim() === 'active';
+  } catch {
+    return false;
+  }
+}
+
+async function hasSambaAetherUser() {
+  try {
+    const { stdout } = await execFileAsync('pdbedit', ['-L'], { timeout: 3000 });
+    return String(stdout || '')
+      .split(/\r?\n/)
+      .some((line) => line.startsWith('aether:'));
+  } catch {
+    return false;
+  }
+}
+
+async function inspectUfwSmbStatus() {
+  try {
+    const { stdout } = await execFileAsync('ufw', ['status', 'numbered'], { timeout: 3000 });
+    const parsed = parseUfwStatusOutput(stdout);
+    return {
+      ufwActive: parsed.active,
+      firewallAllowsSmb: checkUfwAllowsSmb(parsed),
+    };
+  } catch {
+    // UFW not installed or unavailable: do not falsely block share state
+    return { ufwActive: false, firewallAllowsSmb: true };
+  }
+}
+
+async function ensureUfwAllowsSmb() {
+  const status = await inspectUfwSmbStatus();
+  if (!status.ufwActive || status.firewallAllowsSmb) {
+    return { ufwActive: status.ufwActive, firewallAllowsSmb: true, warning: null };
+  }
+  try {
+    await execFileAsync('ufw', ['allow', 'Samba'], { timeout: 5000 });
+  } catch {
+    try {
+      await execFileAsync('ufw', ['allow', '445/tcp'], { timeout: 5000 });
+      await execFileAsync('ufw', ['allow', '139/tcp'], { timeout: 5000 });
+      await execFileAsync('ufw', ['allow', '137/udp'], { timeout: 5000 });
+      await execFileAsync('ufw', ['allow', '138/udp'], { timeout: 5000 });
+    } catch (fwErr) {
+      return {
+        ufwActive: true,
+        firewallAllowsSmb: false,
+        warning: `Could not open Samba ports in UFW automatically (${fwErr.message}). Run: sudo ufw allow Samba`,
+      };
+    }
+  }
+  const after = await inspectUfwSmbStatus();
+  return {
+    ufwActive: after.ufwActive,
+    firewallAllowsSmb: after.firewallAllowsSmb,
+    warning: after.firewallAllowsSmb ? null : 'UFW is active and SMB ports still appear blocked. Run: sudo ufw allow Samba',
+  };
+}
+
+async function restartSmbServices() {
+  await execFileAsync('systemctl', ['enable', '--now', 'smbd'], { timeout: 10000 });
+  await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
+
+  // Enable/restart nmbd best-effort for LAN/NetBIOS discovery
+  try {
+    await execFileAsync('systemctl', ['enable', '--now', 'nmbd'], { timeout: 8000 });
+    await execFileAsync('systemctl', ['restart', 'nmbd'], { timeout: 8000 });
+  } catch {
+    // nmbd may be absent on minimal installations; smbd on 445/tcp still serves SMB2/3
+  }
+  const nmbdRunning = await isSystemdServiceActive('nmbd');
+  return { nmbdRunning };
+}
+
+function ensureShareRootTraversable(safePath) {
+  try {
+    const stat = fs.statSync(safePath);
+    if (!stat.isDirectory()) return;
+    // Non-recursively add o+rx only if directory blocks non-owner traversal (e.g. 0700 mountpoints)
+    const missingOtherRx = (stat.mode & 0o005) !== 0o005;
+    if (missingOtherRx) {
+      fs.chmodSync(safePath, stat.mode | 0o055);
+    }
+  } catch {
+    // Ignore chmod failures on read-only/network filesystems
+  }
+}
+
+async function buildSmbStatusPayload(netIfacesOverride) {
+  const netIfaces = netIfacesOverride || (await si.networkInterfaces());
+  const serverIp = getPrimaryIpAddress(netIfaces);
+  const installed = await isSmbBinaryInstalled();
+
+  const [running, nmbdRunning, hasSambaUser, ufwInfo] = installed
+    ? await Promise.all([
+        isSystemdServiceActive('smbd'),
+        isSystemdServiceActive('nmbd'),
+        hasSambaAetherUser(),
+        inspectUfwSmbStatus(),
+      ])
+    : [false, false, false, { ufwActive: false, firewallAllowsSmb: true }];
+
+  let shares = [];
+  if (fs.existsSync(SMB_CONF_PATH)) {
+    const smbConf = fs.readFileSync(SMB_CONF_PATH, 'utf8');
+    shares = parseAetherSmbShares(smbConf);
+  }
+
+  return {
+    installed,
+    running,
+    nmbdRunning,
+    ufwActive: ufwInfo.ufwActive,
+    firewallAllowsSmb: ufwInfo.firewallAllowsSmb,
+    hasSambaUser,
+    serverIp,
+    shares,
+  };
+}
+
 app.get('/api/shares', requireAuth, async (_req, res) => {
   try {
-    const [netIfaces] = await Promise.all([si.networkInterfaces()]);
-    const serverIp = getPrimaryIpAddress(netIfaces);
-
-    let installed = false;
-    try {
-      await execFileAsync('which', ['smbd'], { timeout: 2000 });
-      installed = true;
-    } catch {
-      installed = false;
-    }
-
-    let running = false;
-    if (installed) {
-      try {
-        const { stdout } = await execFileAsync('systemctl', ['is-active', 'smbd'], { timeout: 2000 });
-        running = stdout.trim() === 'active';
-      } catch {
-        running = false;
-      }
-    }
-
-    let shares = [];
-    if (fs.existsSync(SMB_CONF_PATH)) {
-      const smbConf = fs.readFileSync(SMB_CONF_PATH, 'utf8');
-      shares = parseAetherSmbShares(smbConf);
-    }
-
-    return res.json({ installed, running, serverIp, shares });
+    return res.json(await buildSmbStatusPayload());
   } catch (err) {
     return res.status(500).json({ error: `Failed to inspect Samba shares: ${err.message}` });
   }
@@ -3629,26 +3737,21 @@ app.post('/api/shares', requireAuth, async (req, res) => {
     }
 
     // Require Samba to be pre-installed instead of running blocking apt-get in an HTTP request
-    let hasSmbd = false;
-    try {
-      await execFileAsync('which', ['smbd'], { timeout: 2000 });
-      hasSmbd = true;
-    } catch {
-      hasSmbd = false;
-    }
+    const hasSmbd = await isSmbBinaryInstalled();
     if (!hasSmbd) {
       return res.status(503).json({
         error: 'Samba (smbd) is not installed on this server. Install it with: sudo apt-get install -y samba',
       });
     }
 
+    const wantsGuest = Boolean(guestOk);
     if (typeof smbPassword === 'string' && smbPassword.length > 0) {
       if (smbPassword.length < 4 || /[\r\n\0]/.test(smbPassword)) {
         return res.status(400).json({
           error: 'SMB password must be at least 4 characters and cannot contain newlines.',
         });
       }
-      // Ensure dedicated non-login samba user exists, then update smbpasswd safely via stdin
+      // Ensure dedicated non-login samba user exists, then update & enable smbpasswd safely via stdin
       try {
         await execFileAsync('id', ['aether'], { timeout: 2000 });
       } catch {
@@ -3664,17 +3767,36 @@ app.post('/api/shares', requireAuth, async (req, res) => {
         proc.stdin.write(`${smbPassword}\n${smbPassword}\n`);
         proc.stdin.end();
       });
+      try {
+        await execFileAsync('smbpasswd', ['-e', 'aether'], { timeout: 3000 });
+      } catch {
+        // Already enabled
+      }
+    } else if (!wantsGuest) {
+      const userReady = await hasSambaAetherUser();
+      if (!userReady) {
+        return res.status(400).json({
+          error: 'Enter a Samba password for user "aether" (min 4 characters) or enable Guest access so your PC can sign in.',
+        });
+      }
     }
+
+    ensureShareRootTraversable(safePath);
 
     const existingConf = fs.existsSync(SMB_CONF_PATH)
       ? fs.readFileSync(SMB_CONF_PATH, 'utf8')
       : '[global]\n   workgroup = WORKGROUP\n';
 
-    const nextConf = upsertAetherSmbShare(existingConf, {
+    const existingShares = parseAetherSmbShares(existingConf);
+    const requireGuestMap =
+      wantsGuest || existingShares.some((s) => s.name !== safeName && s.guestOk);
+    const normalizedConf = ensureGlobalSmbSettings(existingConf, { requireGuestMap });
+
+    const nextConf = upsertAetherSmbShare(normalizedConf, {
       name: safeName,
       path: safePath,
       readOnly: Boolean(readOnly),
-      guestOk: Boolean(guestOk),
+      guestOk: wantsGuest,
       comment: typeof comment === 'string' ? comment : `AetherOS share (${safeName})`,
     });
 
@@ -3689,9 +3811,9 @@ app.post('/api/shares', requireAuth, async (req, res) => {
     fs.rmSync(tmpConf, { force: true });
 
     fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    let svcResult;
     try {
-      await execFileAsync('systemctl', ['enable', '--now', 'smbd'], { timeout: 10000 });
-      await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
+      svcResult = await restartSmbServices();
     } catch (svcErr) {
       try {
         fs.writeFileSync(SMB_CONF_PATH, existingConf, 'utf8');
@@ -3701,15 +3823,77 @@ app.post('/api/shares', requireAuth, async (req, res) => {
       throw svcErr;
     }
 
-    const netIfaces = await si.networkInterfaces();
-    const serverIp = getPrimaryIpAddress(netIfaces);
+    const fwResult = await ensureUfwAllowsSmb();
+    const state = await buildSmbStatusPayload();
     return res.json({
       ok: true,
-      uncPath: `\\\\${serverIp}\\${safeName}`,
-      shares: parseAetherSmbShares(nextConf),
+      uncPath: `\\\\${state.serverIp}\\${safeName}`,
+      nmbdRunning: svcResult.nmbdRunning,
+      firewallAllowsSmb: fwResult.firewallAllowsSmb,
+      firewallWarning: fwResult.warning,
+      shares: state.shares,
+      state,
     });
   } catch (err) {
     return res.status(500).json({ error: `Failed to configure SMB share: ${err.message}` });
+  }
+});
+
+app.post('/api/shares/repair', requireAuth, async (_req, res) => {
+  try {
+    const hasSmbd = await isSmbBinaryInstalled();
+    if (!hasSmbd) {
+      return res.status(503).json({
+        error: 'Samba (smbd) is not installed on this server. Install it with: sudo apt-get install -y samba',
+      });
+    }
+
+    const existingConf = fs.existsSync(SMB_CONF_PATH)
+      ? fs.readFileSync(SMB_CONF_PATH, 'utf8')
+      : '[global]\n   workgroup = WORKGROUP\n';
+    const existingShares = parseAetherSmbShares(existingConf);
+    const requireGuestMap = existingShares.some((s) => s.guestOk);
+
+    let nextConf = ensureGlobalSmbSettings(existingConf, { requireGuestMap });
+    for (const share of existingShares) {
+      if (share.path && fs.existsSync(share.path)) {
+        ensureShareRootTraversable(share.path);
+      }
+      nextConf = upsertAetherSmbShare(nextConf, share);
+    }
+
+    const tmpConf = path.join(os.tmpdir(), `aetheros-smb-repair-${process.pid}-${crypto.randomBytes(6).toString('hex')}.conf`);
+    fs.writeFileSync(tmpConf, nextConf, { mode: 0o644 });
+    try {
+      await execFileAsync('testparm', ['-s', tmpConf], { timeout: 5000 });
+    } catch (testErr) {
+      fs.rmSync(tmpConf, { force: true });
+      return res.status(400).json({ error: `Invalid Samba configuration: ${testErr.message}` });
+    }
+    fs.rmSync(tmpConf, { force: true });
+
+    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    try {
+      await restartSmbServices();
+    } catch (svcErr) {
+      try {
+        fs.writeFileSync(SMB_CONF_PATH, existingConf, 'utf8');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw svcErr;
+    }
+
+    const fwResult = await ensureUfwAllowsSmb();
+    const state = await buildSmbStatusPayload();
+    return res.json({
+      ok: true,
+      repairedShares: existingShares.length,
+      firewallWarning: fwResult.warning,
+      state,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Failed to repair SMB configuration: ${err.message}` });
   }
 });
 
@@ -3928,7 +4112,7 @@ function readLocalAppVersion() {
   } catch {
     // Ignore unreadable package.json
   }
-  return '1.6.1';
+  return '1.6.2';
 }
 
 function readJustUpdatedMarker() {
