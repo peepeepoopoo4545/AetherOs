@@ -227,6 +227,26 @@ export interface DrivesResponse {
   appsBaseDir: string;
 }
 
+export type FormatDriveFilesystem = 'ext4' | 'xfs' | 'btrfs' | 'ntfs' | 'exfat';
+
+export interface FormatDrivePayload {
+  device: string;
+  filesystem: FormatDriveFilesystem;
+  label: string;
+  repartitionDisk: boolean;
+  confirmDevice: string;
+}
+
+export interface FormatDriveResponse {
+  ok: boolean;
+  device: string;
+  partition: string;
+  filesystem: FormatDriveFilesystem;
+  label: string;
+  mountPoint: string;
+  steps: Array<{ step: string; message: string }>;
+}
+
 export interface FileEntry {
   name: string;
   path: string;

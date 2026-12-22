@@ -89,3 +89,40 @@ test('keeps unmounted user data partitions and non-system mounted pools visible'
   assert.equal(getBlockDeviceHiddenReason(userMounted), null);
   assert.equal(getBlockDeviceHiddenReason(userUnmounted), null);
 });
+
+test('hides /dev/sda3 and LVM2_member physical volumes by default even without a mountpoint', () => {
+  const sda3Unmounted: BlockDevice = {
+    name: 'sda3',
+    path: '/dev/sda3',
+    sizeBytes: 250e9,
+    type: 'part',
+    fstype: 'LVM2_member',
+    mountpoint: null,
+    model: 'Ubuntu Server Disk',
+    label: '',
+  };
+  const sda3Ext4: BlockDevice = {
+    name: 'sda3',
+    path: '/dev/sda3',
+    sizeBytes: 250e9,
+    type: 'part',
+    fstype: 'ext4',
+    mountpoint: null,
+    model: 'Ubuntu Server Disk',
+    label: '',
+  };
+  const otherLvm: BlockDevice = {
+    name: 'nvme0n1p4',
+    path: '/dev/nvme0n1p4',
+    sizeBytes: 500e9,
+    type: 'part',
+    fstype: 'LVM2_member',
+    mountpoint: null,
+    model: 'NVMe',
+    label: '',
+  };
+
+  assert.equal(getBlockDeviceHiddenReason(sda3Unmounted), 'System');
+  assert.equal(getBlockDeviceHiddenReason(sda3Ext4), 'System');
+  assert.equal(getBlockDeviceHiddenReason(otherLvm), 'LVM');
+});

@@ -38,6 +38,12 @@ import {
   validateSingleFileName,
 } from './pathGuard.js';
 import {
+  assertDeviceSafeToWipe,
+  buildFormatCommandPlan,
+  validateFormatDevicePath,
+  validateFormatFilesystem,
+} from './driveFormat.js';
+import {
   assertSafeRegistryUrlResolved,
   isSafeHttpsUrl,
   normalizeDockerHubResult,
@@ -3273,6 +3279,93 @@ app.post('/api/drives/mount', requireAuth, async (req, res) => {
     return res.json({ ok: true, device: safeDevice, mountPoint });
   } catch (err) {
     return res.status(500).json({ error: `Mount failed: ${err.message}` });
+  }
+});
+
+let driveFormatInProgress = false;
+
+app.post('/api/drives/format', requireAuth, async (req, res) => {
+  if (driveFormatInProgress) {
+    return res.status(409).json({ error: 'Another drive format operation is already running.' });
+  }
+
+  let lockAcquired = false;
+  const completedSteps = [];
+  try {
+    const { device, filesystem, label, repartitionDisk, confirmDevice } = req.body || {};
+    const safeRequested = validateFormatDevicePath(device);
+    const safeFs = validateFormatFilesystem(filesystem);
+
+    const expectedTargetCheck =
+      typeof confirmDevice === 'string' ? confirmDevice.trim() : '';
+    if (!expectedTargetCheck) {
+      return res.status(400).json({ error: 'Typed device confirmation is required.' });
+    }
+
+    const { stdout: lsblkOut } = await execFileAsync(
+      'lsblk',
+      ['-J', '-b', '-o', 'NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,MOUNTPOINTS,MODEL,LABEL'],
+      { timeout: 6000 },
+    );
+    const parsedLsblk = JSON.parse(lsblkOut || '{}');
+    const lsblkNodes = Array.isArray(parsedLsblk.blockdevices) ? parsedLsblk.blockdevices : [];
+
+    const safety = assertDeviceSafeToWipe({
+      requestedDevice: safeRequested,
+      repartitionDisk: Boolean(repartitionDisk),
+      lsblkNodes,
+    });
+
+    const matchesExactTarget =
+      expectedTargetCheck === safety.effectiveTarget ||
+      expectedTargetCheck === safeRequested;
+    if (!matchesExactTarget) {
+      return res.status(400).json({
+        error: `Confirmation must match "${safety.effectiveTarget}".`,
+      });
+    }
+
+    const plan = buildFormatCommandPlan({
+      effectiveTarget: safety.effectiveTarget,
+      targetPartition: safety.targetPartition,
+      effectiveWholeDisk: safety.effectiveWholeDisk,
+      filesystem: safeFs,
+      label,
+      mountPointsToUnmount: safety.mountPointsToUnmount,
+    });
+
+    driveFormatInProgress = true;
+    lockAcquired = true;
+
+    for (const s of plan.steps) {
+      if (s.step === 'mount' && s.mountPoint) {
+        fs.mkdirSync(s.mountPoint, { recursive: true });
+      }
+      const timeoutMs = s.step === 'format' ? 180000 : 30000;
+      await execFileAsync(s.cmd, s.args, { timeout: timeoutMs });
+      completedSteps.push({ step: s.step, message: s.message });
+    }
+
+    return res.json({
+      ok: true,
+      device: plan.effectiveTarget,
+      partition: plan.targetPartition,
+      filesystem: plan.filesystem,
+      label: plan.label,
+      mountPoint: plan.mountPoint,
+      steps: completedSteps,
+    });
+  } catch (err) {
+    const msg = err?.message || 'Drive wipe and format failed.';
+    const isPolicyError = /cannot wipe|refusing to|unsupported|invalid|confirmation|not found/i.test(msg);
+    return res.status(isPolicyError ? 400 : 500).json({
+      error: msg,
+      steps: completedSteps,
+    });
+  } finally {
+    if (lockAcquired) {
+      driveFormatInProgress = false;
+    }
   }
 });
 

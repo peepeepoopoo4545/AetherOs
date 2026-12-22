@@ -21,6 +21,8 @@ import {
   DrivesResponse,
   FileEntry,
   FileListingResponse,
+  FormatDrivePayload,
+  FormatDriveResponse,
   GpuDriverStatus,
   HubInspectResult,
   InstalledApp,
@@ -1872,6 +1874,95 @@ export async function mountDrive(
   return apiFetch<{ mountPoint: string }>('/api/drives/mount', {
     method: 'POST',
     body: JSON.stringify({ device, label }),
+  });
+}
+
+export async function formatAndMountDrive(
+  payload: FormatDrivePayload,
+): Promise<FormatDriveResponse> {
+  if (IS_MOCK_MODE) {
+    await new Promise((r) => setTimeout(r, 700));
+    const safeLabel =
+      (payload.label || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, payload.filesystem === 'xfs' ? 12 : payload.filesystem === 'ext4' ? 16 : 15) ||
+      'data';
+    const mountPoint = buildSafeMountPoint(safeLabel);
+    const targetDev = payload.device.trim();
+    const isWhole = /^\/dev\/(?:sd[a-z]+|nvme\d+n\d+)$/.test(targetDev);
+    const parentDisk =
+      payload.repartitionDisk && !isWhole
+        ? targetDev.replace(/(p)?\d+$/, '')
+        : targetDev;
+    const partitionPath =
+      payload.repartitionDisk || isWhole
+        ? /^\/dev\/nvme/.test(parentDisk)
+          ? `${parentDisk}p1`
+          : `${parentDisk}1`
+        : targetDev;
+
+    const existing = mockDrives.blockDevices.find(
+      (b) => b.path === targetDev || b.path === partitionPath,
+    );
+    if (!existing) {
+      throw new Error(`Block device ${targetDev} not found.`);
+    }
+    if (/^\/dev\/sda3$/i.test(targetDev) || existing.mountpoint === '/' || existing.mountpoint?.startsWith('/boot')) {
+      throw new Error(`Refusing to wipe protected system device ${targetDev}.`);
+    }
+    if (payload.confirmDevice.trim() !== (payload.repartitionDisk ? parentDisk : targetDev) && payload.confirmDevice.trim() !== targetDev) {
+      throw new Error(`Confirmation must match "${payload.repartitionDisk ? parentDisk : targetDev}".`);
+    }
+
+    const oldMount = existing.mountpoint;
+    if (oldMount) {
+      mockDrives.mounted = mockDrives.mounted.filter((m) => m.mount !== oldMount);
+    }
+    existing.fstype = payload.filesystem;
+    existing.label = safeLabel;
+    existing.mountpoint = mountPoint;
+    if (!mockDrives.mounted.some((m) => m.mount === mountPoint)) {
+      mockDrives.mounted.push({
+        fs: partitionPath,
+        type: payload.filesystem,
+        mount: mountPoint,
+        sizeBytes: existing.sizeBytes,
+        usedBytes: Math.round(existing.sizeBytes * 0.01),
+        availableBytes: Math.round(existing.sizeBytes * 0.99),
+        usePercent: 1.0,
+        protected: false,
+      });
+    }
+    mockFs[mountPoint] = {
+      name: mountPoint.split('/').pop() || 'drive',
+      isDirectory: true,
+      size: 0,
+      modifiedAt: new Date().toISOString(),
+      permissions: 'drwxr-xr-x',
+    };
+    const steps: Array<{ step: string; message: string }> = [];
+    if (oldMount) steps.push({ step: 'unmount', message: `Unmounted ${oldMount}.` });
+    steps.push({ step: 'wipe', message: `Wiped filesystem signatures on ${payload.repartitionDisk ? parentDisk : targetDev}.` });
+    if (payload.repartitionDisk || isWhole) {
+      steps.push({ step: 'partition', message: `Created fresh GPT partition table on ${parentDisk}.` });
+    }
+    steps.push({ step: 'format', message: `Formatted ${partitionPath} as ${payload.filesystem} (label "${safeLabel}").` });
+    steps.push({ step: 'mount', message: `Mounted ${partitionPath} at ${mountPoint}.` });
+    return {
+      ok: true,
+      device: payload.repartitionDisk ? parentDisk : targetDev,
+      partition: partitionPath,
+      filesystem: payload.filesystem,
+      label: safeLabel,
+      mountPoint,
+      steps,
+    };
+  }
+  return apiFetch<FormatDriveResponse>('/api/drives/format', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }
 

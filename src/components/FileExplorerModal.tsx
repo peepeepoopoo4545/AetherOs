@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Download,
   Edit3,
+  Eraser,
   Eye,
   EyeOff,
   File as FileIcon,
@@ -32,7 +33,7 @@ import {
   unmountDrive,
   uploadFile,
 } from '../services/serverOsClient';
-import { DrivesResponse, FileEntry, FileListingResponse } from '../types/serverOs';
+import { BlockDevice, DrivesResponse, FileEntry, FileListingResponse } from '../types/serverOs';
 import {
   getBlockDeviceHiddenReason,
   getMountedDriveHiddenReason,
@@ -40,6 +41,7 @@ import {
   partitionMountedDrives,
 } from '../utils/driveFilters';
 import { isCriticalSystemPath, isSystemMountProtected } from '../utils/pathGuard';
+import { DriveFormatModal } from './DriveFormatModal';
 import { SmbShareModal } from './SmbShareModal';
 
 interface FileExplorerModalProps {
@@ -116,6 +118,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
   const [busyDevice, setBusyDevice] = useState<string | null>(null);
   const [smbTargetFolder, setSmbTargetFolder] = useState<string | null>(null);
   const [showHiddenDrives, setShowHiddenDrives] = useState(false);
+  const [formatTarget, setFormatTarget] = useState<BlockDevice | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1095,6 +1098,8 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         hiddenReason === 'Boot' ||
                         hiddenReason === 'RAM' ||
                         hiddenReason === 'Virtual' ||
+                        hiddenReason === 'System' ||
+                        hiddenReason === 'LVM' ||
                         (dev.mountpoint ? isSystemMountProtected(dev.mountpoint) : false);
                       const defaultLabel = dev.label || dev.name;
 
@@ -1171,17 +1176,36 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                   <span>System Mount</span>
                                 </span>
                               ) : (
-                                <button
-                                  type="button"
-                                  disabled={busyDevice !== null}
-                                  onClick={() => handleUnmount(dev.mountpoint!)}
-                                  className="h-9 rounded-full bg-[#3A2326] px-4 text-xs font-semibold text-[#FFDAD6] hover:bg-[#4D2D31] disabled:opacity-50"
-                                >
-                                  {busyDevice === dev.mountpoint ? 'Unmounting...' : 'Unmount'}
-                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    data-testid={`wipe-btn-${dev.name}`}
+                                    disabled={busyDevice !== null}
+                                    onClick={() => setFormatTarget(dev)}
+                                    title="Wipe, repartition (GPT), format, and mount"
+                                    aria-label={`Wipe and format ${dev.path}`}
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#FFB4AB]/25 bg-[#3A2326]/65 px-3 text-xs font-medium text-[#FFDAD6] transition hover:bg-[#4D2D31] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                                  >
+                                    <Eraser size={12} aria-hidden="true" />
+                                    <span>Wipe &amp; Mount</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyDevice !== null}
+                                    onClick={() => handleUnmount(dev.mountpoint!)}
+                                    className="h-9 rounded-full bg-[#3A2326] px-4 text-xs font-semibold text-[#FFDAD6] hover:bg-[#4D2D31] disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {busyDevice === dev.mountpoint ? 'Unmounting...' : 'Unmount'}
+                                  </button>
+                                </div>
                               )
+                            ) : isProtected ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.11] px-3.5 py-1.5 text-xs font-medium text-[var(--md-on-surface-variant)]">
+                                <Lock size={12} />
+                                <span>{hiddenReason === 'LVM' ? 'LVM Member' : 'System Drive'}</span>
+                              </span>
                             ) : (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <input
                                 type="text"
                                 value={mountLabels[dev.path] ?? defaultLabel}
@@ -1203,9 +1227,21 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                                   backgroundColor: 'var(--md-primary)',
                                   color: 'var(--md-on-primary)',
                                 }}
-                                className="h-9 rounded-full px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                                className="h-9 rounded-full px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                               >
                                 {busyDevice === dev.path ? 'Mounting...' : 'Mount'}
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`wipe-btn-${dev.name}`}
+                                disabled={busyDevice !== null}
+                                onClick={() => setFormatTarget(dev)}
+                                title="Wipe, repartition (GPT), format, and mount"
+                                aria-label={`Wipe and format ${dev.path}`}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#FFB4AB]/25 bg-[#3A2326]/65 px-3 text-xs font-medium text-[#FFDAD6] transition hover:bg-[#4D2D31] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                              >
+                                <Eraser size={12} aria-hidden="true" />
+                                <span>Wipe &amp; Mount</span>
                               </button>
                             </div>
                           )}
@@ -1225,6 +1261,19 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
         isOpen={Boolean(smbTargetFolder)}
         folderPath={smbTargetFolder}
         onClose={() => setSmbTargetFolder(null)}
+      />
+
+      <DriveFormatModal
+        device={formatTarget}
+        defaultLabel={formatTarget ? mountLabels[formatTarget.path] ?? formatTarget.label ?? formatTarget.name : ''}
+        onClose={() => setFormatTarget(null)}
+        onSuccess={async (res) => {
+          setFormatTarget(null);
+          setStatusMsg(
+            `Wiped, formatted (${res.filesystem}), and mounted ${res.partition} at ${res.mountPoint}`,
+          );
+          await loadDrives();
+        }}
       />
     </div>
   );

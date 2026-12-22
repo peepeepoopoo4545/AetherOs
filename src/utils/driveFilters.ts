@@ -63,6 +63,7 @@ const SYSTEM_MOUNT_EXACT = new Set([
 const LOOP_DEVICE_RE = /^(?:\/dev\/)?loop\d+$/i;
 const RAM_DEVICE_RE = /^(?:\/dev\/)?(?:ram|zram)\d+$/i;
 const OPTICAL_DEVICE_RE = /^(?:\/dev\/)?(?:sr|fd)\d+$/i;
+const DEFAULT_OS_DEVICE_RE = /^(?:\/dev\/)?sda3$/i;
 const SYSTEM_LABEL_RE =
   /(?:^|[-_\s])(?:efi|esp|boot|bios|grub|swap|recovery|reserved|msr|ubuntu-root|system)(?:[-_\s]|$)/i;
 
@@ -103,6 +104,8 @@ export function getMountedDriveHiddenReason(drive: MountedDrive): string | null 
   if (LOOP_DEVICE_RE.test(fsName)) return 'Loop';
   if (RAM_DEVICE_RE.test(fsName)) return 'RAM';
   if (OPTICAL_DEVICE_RE.test(fsName)) return 'Optical';
+  if (DEFAULT_OS_DEVICE_RE.test(fsName)) return 'System';
+  if (fsType === 'lvm2_member') return 'LVM';
   if (fsType === 'squashfs' || mount === '/snap' || mount.startsWith('/snap/')) return 'Snap';
   if (fsType === 'swap') return 'Swap';
   if (VIRTUAL_FS_TYPES.has(fsType)) return 'Virtual';
@@ -149,6 +152,16 @@ export function getBlockDeviceHiddenReason(dev: BlockDevice): string | null {
   if (mount) {
     const mountReason = getMountReason(mount);
     if (mountReason) return mountReason;
+  }
+
+  // Default Ubuntu Server OS partition (typically /dev/sda3, often backing LVM root)
+  if (DEFAULT_OS_DEVICE_RE.test(path) || DEFAULT_OS_DEVICE_RE.test(name)) {
+    return 'System';
+  }
+
+  // LVM physical volume member without a direct user mountpoint
+  if (fstype === 'lvm2_member' && !mount) {
+    return 'LVM';
   }
 
   // Raw parent disk container with no filesystem or mountpoint
