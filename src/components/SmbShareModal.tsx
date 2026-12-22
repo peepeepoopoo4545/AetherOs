@@ -125,10 +125,46 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
     }
   };
 
+  const sambaUserStatus =
+    shareState?.sambaUserStatus ?? (shareState?.hasSambaUser ? 'ready' : 'missing');
   const needsSambaPassword =
-    Boolean(shareState?.installed) && !guestOk && shareState?.hasSambaUser === false;
-  const firewallBlocked =
-    Boolean(shareState?.installed) && shareState?.firewallAllowsSmb === false;
+    Boolean(shareState?.installed) && !guestOk && sambaUserStatus === 'missing';
+  const sambaUserDisabled =
+    Boolean(shareState?.installed) && !guestOk && sambaUserStatus === 'disabled';
+  const firewallStatus =
+    shareState?.firewallStatus ??
+    (shareState?.firewallAllowsSmb === false
+      ? 'blocked'
+      : shareState?.firewallAllowsSmb === null
+        ? 'unknown'
+        : 'allowed');
+  const firewallDotClass =
+    firewallStatus === 'blocked'
+      ? 'bg-[#FFB4AB]'
+      : firewallStatus === 'unknown'
+        ? 'bg-[#F2C97D]'
+        : 'bg-[#8CD99B]';
+  const firewallLabel =
+    firewallStatus === 'blocked'
+      ? 'Blocked'
+      : firewallStatus === 'unknown'
+        ? 'Unknown'
+        : 'Allowed';
+  const userDotClass =
+    sambaUserStatus === 'ready'
+      ? 'bg-[#8CD99B]'
+      : sambaUserStatus === 'disabled'
+        ? 'bg-[#FFB4AB]'
+        : 'bg-[#F2C97D]';
+  const userLabel =
+    sambaUserStatus === 'ready'
+      ? 'Ready'
+      : sambaUserStatus === 'disabled'
+        ? 'Disabled'
+        : sambaUserStatus === 'error'
+          ? 'Unknown'
+          : 'No password set';
+  const activeWarning = warning || shareState?.firewallWarning || shareState?.sambaUserError || null;
 
   return (
     <div
@@ -167,10 +203,10 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
             </div>
           )}
 
-          {warning && (
+          {activeWarning && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-[#F2C97D]/30 bg-[#332A19] px-4 py-3 text-xs text-[#FCE1A6]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{warning}</span>
+              <span>{activeWarning}</span>
             </div>
           )}
 
@@ -209,16 +245,12 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                   nmbd: {shareState.nmbdRunning ? 'Running' : 'Inactive'}
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${firewallBlocked ? 'bg-[#FFB4AB]' : 'bg-[#8CD99B]'}`}
-                  />
-                  Firewall (445/tcp): {firewallBlocked ? 'Blocked' : 'Allowed'}
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${firewallDotClass}`} />
+                  Firewall (445/tcp): {firewallLabel}
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${shareState.hasSambaUser ? 'bg-[#8CD99B]' : 'bg-[#F2C97D]'}`}
-                  />
-                  User aether: {shareState.hasSambaUser ? 'Ready' : 'No password set'}
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${userDotClass}`} />
+                  User aether: {userLabel}
                 </span>
               </div>
               <button
@@ -230,6 +262,16 @@ export function SmbShareModal({ isOpen, folderPath, onClose }: SmbShareModalProp
                 <RefreshCw className={`h-3 w-3 ${repairing ? 'animate-spin' : ''}`} />
                 {repairing ? 'Repairing...' : 'Fix & Restart Samba'}
               </button>
+            </div>
+          )}
+
+          {sambaUserDisabled && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#FFB4AB]/30 bg-[#3A2326] px-4 py-3 text-xs text-[#FFDAD6]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                The Samba account <span className="font-mono font-semibold">aether</span> is disabled. Click{' '}
+                <strong>Fix &amp; Restart Samba</strong> above or enter a new password below to re-enable it.
+              </span>
             </div>
           )}
 

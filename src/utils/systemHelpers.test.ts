@@ -6,15 +6,18 @@ import {
   checkUfwAllowsSmb,
   ensureGlobalSmbSettings,
   extractCloudflareTunnelToken,
+  inspectUfwSmbRules,
   isLegacyPascalOrOlderNvidia,
   normalizeGithubRepo,
   parseAetherSmbShares,
   parseDockerStatsOutput,
   parseLspciGpuOutput,
+  parsePdbeditAccountFlags,
   parseUfwStatusOutput,
   parseUbuntuDriversOutput,
   removeAetherSmbShare,
   resolveEffectiveWebUrl,
+  selectPrimaryIpAddress,
   updateEnvFileContent,
   upsertAetherSmbShare,
   validateAppsBaseDir,
@@ -105,6 +108,7 @@ test('upsertAetherSmbShare, parseAetherSmbShares, and removeAetherSmbShare manag
   assert.ok(withShare.includes('available = yes'));
   assert.ok(withShare.includes('writable = yes'));
   assert.ok(withShare.includes('public = yes'));
+  assert.ok(withShare.includes('force user = nobody'));
   assert.ok(!withShare.includes('valid users = aether'));
 
   const withAuthShare = upsertAetherSmbShare(base, {
@@ -130,7 +134,7 @@ test('upsertAetherSmbShare, parseAetherSmbShares, and removeAetherSmbShare manag
   assert.ok(removed.includes('[global]'));
 });
 
-test('ensureGlobalSmbSettings upgrades legacy SMB1 settings and creates [global] when missing', () => {
+test('ensureGlobalSmbSettings upgrades legacy SMB1 settings, handles inline comments, and creates [global] when missing', () => {
   const legacy = '[global]\n   server min protocol = NT1\n   disable netbios = yes\n[existing]\n   path = /srv/x\n';
   const upgraded = ensureGlobalSmbSettings(legacy, { requireGuestMap: false });
   assert.ok(upgraded.includes('workgroup = WORKGROUP'));
@@ -139,25 +143,83 @@ test('ensureGlobalSmbSettings upgrades legacy SMB1 settings and creates [global]
   assert.ok(upgraded.includes('[existing]'));
   assert.ok(!upgraded.includes('map to guest = bad user'));
 
+  const inlineComment = '[global] # main server config\n   workgroup = HOME\n[data] ; storage\n   path = /mnt/data\n';
+  const updatedInline = ensureGlobalSmbSettings(inlineComment, { requireGuestMap: true });
+  assert.equal((updatedInline.match(/\[global\]/gi) || []).length, 1);
+  assert.ok(updatedInline.includes('workgroup = HOME'));
+  assert.ok(updatedInline.includes('map to guest = bad user'));
+  assert.ok(updatedInline.includes('[data] ; storage'));
+
   const created = ensureGlobalSmbSettings('', { requireGuestMap: true });
   assert.ok(created.includes('[global]'));
   assert.ok(created.includes('map to guest = bad user'));
 });
 
-test('checkUfwAllowsSmb detects inactive firewall, Samba profile, and port 445/tcp rules', () => {
+test('checkUfwAllowsSmb and inspectUfwSmbRules require inbound IPv4 ALLOW rules and warn on restricted subnets', () => {
   assert.equal(checkUfwAllowsSmb({ active: false, rules: [] }), true);
   assert.equal(
     checkUfwAllowsSmb({ active: true, rules: [{ num: 1, to: '22/tcp', action: 'ALLOW IN', from: 'Anywhere' }] }),
     false,
   );
+  // Outbound rule must NOT count as inbound access
   assert.equal(
-    checkUfwAllowsSmb({ active: true, rules: [{ num: 2, to: 'Samba', action: 'ALLOW IN', from: 'Anywhere' }] }),
-    true,
+    checkUfwAllowsSmb({ active: true, rules: [{ num: 2, to: '445/tcp', action: 'ALLOW OUT', from: 'Anywhere' }] }),
+    false,
   );
+  // IPv6-only rule must NOT satisfy IPv4 SMB access
   assert.equal(
-    checkUfwAllowsSmb({ active: true, rules: [{ num: 3, to: '445/tcp', action: 'ALLOW IN', from: '192.168.0.0/24' }] }),
-    true,
+    checkUfwAllowsSmb({ active: true, rules: [{ num: 3, to: 'Samba (v6)', action: 'ALLOW IN', from: 'Anywhere (v6)' }] }),
+    false,
   );
+  // Deny rule must NOT count
+  assert.equal(
+    checkUfwAllowsSmb({ active: true, rules: [{ num: 4, to: '445/tcp', action: 'DENY IN', from: 'Anywhere' }] }),
+    false,
+  );
+  // Inbound IPv4 Anywhere succeeds without warning
+  assert.deepEqual(
+    inspectUfwSmbRules({ active: true, rules: [{ num: 5, to: 'Samba', action: 'ALLOW IN', from: 'Anywhere' }] }),
+    { allowed: true, restrictedFrom: null, warning: null },
+  );
+  // Restricted LAN subnet succeeds with a clear warning
+  const restricted = inspectUfwSmbRules({
+    active: true,
+    rules: [{ num: 6, to: '445/tcp', action: 'ALLOW IN', from: '192.168.0.0/24' }],
+  });
+  assert.equal(restricted.allowed, true);
+  assert.equal(restricted.restrictedFrom, '192.168.0.0/24');
+  assert.ok(restricted.warning && restricted.warning.includes('192.168.0.0/24'));
+});
+
+test('selectPrimaryIpAddress skips Docker and virtual network interfaces', () => {
+  const picked = selectPrimaryIpAddress([
+    { iface: 'lo', internal: true, ip4: '127.0.0.1', operstate: 'up' },
+    { iface: 'docker0', internal: false, ip4: '172.17.0.1', operstate: 'up' },
+    { iface: 'br-a1b2c3d4e5f6', internal: false, ip4: '172.18.0.1', operstate: 'up' },
+    { iface: 'veth123456', internal: false, ip4: '172.19.0.2', operstate: 'up' },
+    { iface: 'virbr0', internal: false, ip4: '192.168.122.1', operstate: 'up' },
+    { iface: 'tun0', internal: false, ip4: '10.8.0.2', operstate: 'up' },
+    { iface: 'tap0', internal: false, ip4: '10.9.0.2', operstate: 'up' },
+    { iface: 'enp3s0', internal: false, ip4: '192.168.0.15', operstate: 'up' },
+  ]);
+  assert.equal(picked, '192.168.0.15');
+
+  const fallback = selectPrimaryIpAddress([
+    { iface: 'docker0', internal: false, ip4: '172.17.0.1', operstate: 'up' },
+  ]);
+  assert.equal(fallback, '172.17.0.1');
+});
+
+test('parsePdbeditAccountFlags distinguishes enabled, disabled, and missing Samba accounts', () => {
+  assert.deepEqual(
+    parsePdbeditAccountFlags('Unix username: aether\nAccount Flags: [U          ]\n'),
+    { found: true, disabled: false, flags: 'U' },
+  );
+  assert.deepEqual(
+    parsePdbeditAccountFlags('Unix username: aether\nAccount Flags: [DU         ]\n'),
+    { found: true, disabled: true, flags: 'DU' },
+  );
+  assert.deepEqual(parsePdbeditAccountFlags(''), { found: false, disabled: false, flags: '' });
 });
 
 test('parseDockerStatsOutput parses CPU % and MiB/GiB memory measurements', () => {

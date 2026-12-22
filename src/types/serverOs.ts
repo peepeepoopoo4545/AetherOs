@@ -485,9 +485,14 @@ export interface SmbShareListResponse {
   installed: boolean;
   running: boolean;
   nmbdRunning?: boolean;
-  ufwActive?: boolean;
-  firewallAllowsSmb?: boolean;
+  ufwActive?: boolean | null;
+  firewallAllowsSmb?: boolean | null;
+  firewallStatus?: 'allowed' | 'blocked' | 'unknown';
+  firewallWarning?: string | null;
+  ufwError?: string | null;
   hasSambaUser?: boolean;
+  sambaUserStatus?: 'ready' | 'disabled' | 'missing' | 'error';
+  sambaUserError?: string | null;
   serverIp: string;
   shares: SmbShareItem[];
 }

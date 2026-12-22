@@ -20,7 +20,7 @@ fi
 echo "==> [1/6] Installing prerequisite system packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync build-essential python3
+apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync build-essential python3 samba
 
 # ------------------------------------------------------------------------------
 # 1. Install Node.js v22 LTS via NodeSource if missing or < v22

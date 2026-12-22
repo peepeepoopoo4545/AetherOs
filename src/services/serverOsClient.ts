@@ -270,7 +270,12 @@ let mockSharesState: SmbShareListResponse = {
   nmbdRunning: true,
   ufwActive: true,
   firewallAllowsSmb: true,
+  firewallStatus: 'allowed',
+  firewallWarning: null,
+  ufwError: null,
   hasSambaUser: true,
+  sambaUserStatus: 'ready',
+  sambaUserError: null,
   serverIp: INITIAL_MOCK_STATS.ipAddress,
   shares: [
     {

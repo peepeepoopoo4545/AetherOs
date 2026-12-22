@@ -56,12 +56,15 @@ import {
   checkUfwAllowsSmb,
   ensureGlobalSmbSettings,
   extractCloudflareTunnelToken,
+  inspectUfwSmbRules,
   normalizeGithubRepo,
   parseAetherSmbShares,
   parseDockerStatsOutput,
+  parsePdbeditAccountFlags,
   parseUfwStatusOutput,
   removeAetherSmbShare,
   resolveEffectiveWebUrl,
+  selectPrimaryIpAddress,
   updateEnvFileContent,
   upsertAetherSmbShare,
   validateAppsBaseDir,
@@ -885,12 +888,7 @@ async function detectHostGpuCapabilities() {
 }
 
 function getPrimaryIpAddress(interfaces) {
-  const active = (interfaces || []).find(
-    (iface) => !iface.internal && iface.ip4 && iface.operstate === 'up',
-  );
-  if (active) return active.ip4;
-  const anyNonInternal = (interfaces || []).find((iface) => !iface.internal && iface.ip4);
-  return anyNonInternal?.ip4 || '127.0.0.1';
+  return selectPrimaryIpAddress(interfaces);
 }
 
 function maskSensitiveEnv(key, value) {
@@ -3276,8 +3274,23 @@ app.post('/api/drives/mount', requireAuth, async (req, res) => {
     const safeDevice = validateBlockDevicePath(device);
     const mountPoint = buildSafeMountPoint(label || safeDevice);
 
-    fs.mkdirSync(mountPoint, { recursive: true });
+    fs.mkdirSync(mountPoint, { recursive: true, mode: 0o755 });
+    try {
+      if (!fs.lstatSync(mountPoint).isSymbolicLink()) {
+        fs.chmodSync(mountPoint, 0o755);
+      }
+    } catch {
+      // Ignore chmod errors on existing mounts
+    }
     await execFileAsync('mount', [safeDevice, mountPoint], { timeout: 15000 });
+    try {
+      const stat = fs.lstatSync(mountPoint);
+      if (stat.isDirectory() && !stat.isSymbolicLink() && (stat.mode & 0o055) !== 0o055) {
+        fs.chmodSync(mountPoint, (stat.mode & 0o7777) | 0o755);
+      }
+    } catch {
+      // Ignore chmod errors on non-POSIX filesystems (FAT/exFAT/NTFS)
+    }
     return res.json({ ok: true, device: safeDevice, mountPoint });
   } catch (err) {
     return res.status(500).json({ error: `Mount failed: ${err.message}` });
@@ -3341,10 +3354,27 @@ app.post('/api/drives/format', requireAuth, async (req, res) => {
 
     for (const s of plan.steps) {
       if (s.step === 'mount' && s.mountPoint) {
-        fs.mkdirSync(s.mountPoint, { recursive: true });
+        fs.mkdirSync(s.mountPoint, { recursive: true, mode: 0o755 });
+        try {
+          if (!fs.lstatSync(s.mountPoint).isSymbolicLink()) {
+            fs.chmodSync(s.mountPoint, 0o755);
+          }
+        } catch {
+          // Ignore chmod error on mount target
+        }
       }
       const timeoutMs = s.step === 'format' ? 180000 : 30000;
       await execFileAsync(s.cmd, s.args, { timeout: timeoutMs });
+      if (s.step === 'mount' && s.mountPoint) {
+        try {
+          const stat = fs.lstatSync(s.mountPoint);
+          if (stat.isDirectory() && !stat.isSymbolicLink()) {
+            fs.chmodSync(s.mountPoint, 0o755);
+          }
+        } catch {
+          // Ignore chmod errors on non-POSIX filesystems (FAT/exFAT/NTFS)
+        }
+      }
       completedSteps.push({ step: s.step, message: s.message });
     }
 
@@ -3494,7 +3524,15 @@ app.post('/api/files/mkdir', requireAuth, (req, res) => {
       return res.status(403).json({ error: 'Cannot create folders inside protected system paths.' });
     }
 
-    fs.mkdirSync(targetPath, { recursive: false });
+    fs.mkdirSync(targetPath, { recursive: false, mode: 0o775 });
+    try {
+      // Explicit chmod overrides server-os.service UMask=0077 so SMB users can access new folders
+      if (!fs.lstatSync(targetPath).isSymbolicLink()) {
+        fs.chmodSync(targetPath, 0o775);
+      }
+    } catch {
+      // Ignore chmod failures on non-POSIX mounts
+    }
     return res.json({ ok: true, path: targetPath });
   } catch (err) {
     return res.status(500).json({ error: `Unable to create folder: ${err.message}` });
@@ -3549,7 +3587,13 @@ app.post('/api/files/upload', requireAuth, (req, res) => {
     const buffer = Buffer.from(dataBase64, 'base64');
     const tmpPath = path.posix.join(safeDir, `.${safeFile}.tmp.${process.pid}.${Date.now()}`);
     try {
-      fs.writeFileSync(tmpPath, buffer);
+      fs.writeFileSync(tmpPath, buffer, { mode: 0o664 });
+      try {
+        // Explicit chmod overrides server-os.service UMask=0077 so uploaded files remain SMB-readable
+        fs.chmodSync(tmpPath, 0o664);
+      } catch {
+        // Ignore chmod failures on non-POSIX mounts
+      }
       fs.renameSync(tmpPath, targetPath);
     } catch (writeErr) {
       try {
@@ -3583,6 +3627,11 @@ app.get('/api/files/download', requireAuth, (req, res) => {
 });
 
 // --- Protected Samba (SMB) Network Shares ---
+function writeSmbConfSafe(content) {
+  fs.writeFileSync(SMB_CONF_PATH, content, { encoding: 'utf8', mode: 0o644 });
+  fs.chmodSync(SMB_CONF_PATH, 0o644);
+}
+
 async function isSmbBinaryInstalled() {
   try {
     await execFileAsync('which', ['smbd'], { timeout: 2000 });
@@ -3601,35 +3650,79 @@ async function isSystemdServiceActive(serviceName) {
   }
 }
 
-async function hasSambaAetherUser() {
+async function inspectSambaAetherUser() {
   try {
-    const { stdout } = await execFileAsync('pdbedit', ['-L'], { timeout: 3000 });
-    return String(stdout || '')
-      .split(/\r?\n/)
-      .some((line) => line.startsWith('aether:'));
-  } catch {
-    return false;
+    const { stdout } = await execFileAsync('pdbedit', ['-Lv', 'aether'], { timeout: 3000 });
+    const parsed = parsePdbeditAccountFlags(stdout);
+    if (!parsed.found) {
+      return { exists: false, enabled: false, status: 'missing', error: null };
+    }
+    if (parsed.disabled) {
+      return { exists: true, enabled: false, status: 'disabled', error: null };
+    }
+    return { exists: true, enabled: true, status: 'ready', error: null };
+  } catch (err) {
+    const combined = `${err?.stderr || ''}\n${err?.stdout || ''}\n${err?.message || ''}`;
+    if (err?.code === 'ENOENT') {
+      return { exists: false, enabled: false, status: 'error', error: 'pdbedit is not installed on this host.' };
+    }
+    if (/username not found|failed to find|could not find|no such user|not found/i.test(combined)) {
+      return { exists: false, enabled: false, status: 'missing', error: null };
+    }
+    return {
+      exists: false,
+      enabled: false,
+      status: 'error',
+      error: `Unable to inspect Samba user "aether": ${err?.message || 'unknown error'}`,
+    };
   }
+}
+
+async function hasSambaAetherUser() {
+  const info = await inspectSambaAetherUser();
+  return info.status === 'ready';
 }
 
 async function inspectUfwSmbStatus() {
   try {
     const { stdout } = await execFileAsync('ufw', ['status', 'numbered'], { timeout: 3000 });
     const parsed = parseUfwStatusOutput(stdout);
+    const ruleCheck = inspectUfwSmbRules(parsed);
     return {
       ufwActive: parsed.active,
-      firewallAllowsSmb: checkUfwAllowsSmb(parsed),
+      firewallAllowsSmb: ruleCheck.allowed,
+      firewallStatus: ruleCheck.allowed ? 'allowed' : 'blocked',
+      firewallWarning: ruleCheck.warning,
+      ufwError: null,
     };
-  } catch {
-    // UFW not installed or unavailable: do not falsely block share state
-    return { ufwActive: false, firewallAllowsSmb: true };
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      // UFW genuinely not installed on this host
+      return {
+        ufwActive: false,
+        firewallAllowsSmb: true,
+        firewallStatus: 'allowed',
+        firewallWarning: null,
+        ufwError: null,
+      };
+    }
+    return {
+      ufwActive: null,
+      firewallAllowsSmb: null,
+      firewallStatus: 'unknown',
+      firewallWarning: `Could not verify UFW firewall status (${err?.message || 'command failed'}). Verify port 445/tcp is allowed.`,
+      ufwError: err?.message || 'ufw check failed',
+    };
   }
 }
 
 async function ensureUfwAllowsSmb() {
   const status = await inspectUfwSmbStatus();
-  if (!status.ufwActive || status.firewallAllowsSmb) {
-    return { ufwActive: status.ufwActive, firewallAllowsSmb: true, warning: null };
+  if (status.firewallStatus === 'unknown') {
+    return status;
+  }
+  if (!status.ufwActive || status.firewallAllowsSmb === true) {
+    return status;
   }
   try {
     await execFileAsync('ufw', ['allow', 'Samba'], { timeout: 5000 });
@@ -3643,15 +3736,21 @@ async function ensureUfwAllowsSmb() {
       return {
         ufwActive: true,
         firewallAllowsSmb: false,
-        warning: `Could not open Samba ports in UFW automatically (${fwErr.message}). Run: sudo ufw allow Samba`,
+        firewallStatus: 'blocked',
+        firewallWarning: `Could not open Samba ports in UFW automatically (${fwErr.message}). Run: sudo ufw allow Samba`,
+        ufwError: fwErr.message,
       };
     }
   }
   const after = await inspectUfwSmbStatus();
+  if (after.firewallStatus === 'allowed') {
+    return after;
+  }
   return {
-    ufwActive: after.ufwActive,
-    firewallAllowsSmb: after.firewallAllowsSmb,
-    warning: after.firewallAllowsSmb ? null : 'UFW is active and SMB ports still appear blocked. Run: sudo ufw allow Samba',
+    ...after,
+    firewallWarning:
+      after.firewallWarning ||
+      'UFW is active and SMB ports still appear blocked. Run: sudo ufw allow Samba',
   };
 }
 
@@ -3670,18 +3769,78 @@ async function restartSmbServices() {
   return { nmbdRunning };
 }
 
-function ensureShareRootTraversable(safePath) {
-  try {
-    const stat = fs.statSync(safePath);
-    if (!stat.isDirectory()) return;
-    // Non-recursively add o+rx only if directory blocks non-owner traversal (e.g. 0700 mountpoints)
-    const missingOtherRx = (stat.mode & 0o005) !== 0o005;
-    if (missingOtherRx) {
-      fs.chmodSync(safePath, stat.mode | 0o055);
+function ensureParentDirsTraversable(safePath) {
+  const protectedRoots = new Set(['/', '/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr']);
+  let current = path.posix.dirname(safePath);
+  while (current && current !== '/' && !protectedRoots.has(current)) {
+    try {
+      const lstat = fs.lstatSync(current);
+      if (!lstat.isSymbolicLink() && lstat.isDirectory() && (lstat.mode & 0o001) === 0) {
+        fs.chmodSync(current, (lstat.mode & 0o7777) | 0o011);
+      }
+    } catch {
+      // Ignore permission/non-POSIX errors on intermediate paths
     }
-  } catch {
-    // Ignore chmod failures on read-only/network filesystems
+    const next = path.posix.dirname(current);
+    if (next === current) break;
+    current = next;
   }
+}
+
+async function ensureShareFolderPermissions(safePath, { guestOk = false, readOnly = false } = {}) {
+  const warnings = [];
+  ensureParentDirsTraversable(safePath);
+
+  let lstat;
+  try {
+    lstat = fs.lstatSync(safePath);
+  } catch (err) {
+    return { warnings: [`Could not inspect share folder permissions: ${err.message}`] };
+  }
+  if (!lstat.isDirectory() || lstat.isSymbolicLink()) {
+    return { warnings: ['Skipped ownership change because share path is not a regular directory.'] };
+  }
+
+  try {
+    if (readOnly) {
+      // Read-only shares only need read+execute for group/others
+      if ((lstat.mode & 0o055) !== 0o055) {
+        fs.chmodSync(safePath, (lstat.mode & 0o7777) | 0o055);
+      }
+      return { warnings };
+    }
+
+    if (guestOk) {
+      // Writable guest shares run with `force user = nobody`
+      try {
+        await execFileAsync('chown', ['nobody:nogroup', safePath], { timeout: 3000 });
+        fs.chmodSync(safePath, 0o2775);
+      } catch {
+        // Non-POSIX filesystems (FAT/exFAT/NTFS) reject chown; ensure o+rx/g+rx best-effort
+        try {
+          fs.chmodSync(safePath, (lstat.mode & 0o7777) | 0o755);
+        } catch {
+          warnings.push(`Could not update ownership/permissions on "${safePath}" for guest writes.`);
+        }
+      }
+      return { warnings };
+    }
+
+    // Authenticated writable share runs with `force user = aether`
+    try {
+      await execFileAsync('chown', ['aether:aether', safePath], { timeout: 3000 });
+      fs.chmodSync(safePath, 0o2775);
+    } catch {
+      try {
+        fs.chmodSync(safePath, (lstat.mode & 0o7777) | 0o755);
+      } catch {
+        warnings.push(`Could not update ownership/permissions on "${safePath}" for user "aether".`);
+      }
+    }
+  } catch (err) {
+    warnings.push(`Permission check warning on "${safePath}": ${err.message}`);
+  }
+  return { warnings };
 }
 
 async function buildSmbStatusPayload(netIfacesOverride) {
@@ -3689,14 +3848,25 @@ async function buildSmbStatusPayload(netIfacesOverride) {
   const serverIp = getPrimaryIpAddress(netIfaces);
   const installed = await isSmbBinaryInstalled();
 
-  const [running, nmbdRunning, hasSambaUser, ufwInfo] = installed
+  const [running, nmbdRunning, sambaUserInfo, ufwInfo] = installed
     ? await Promise.all([
         isSystemdServiceActive('smbd'),
         isSystemdServiceActive('nmbd'),
-        hasSambaAetherUser(),
+        inspectSambaAetherUser(),
         inspectUfwSmbStatus(),
       ])
-    : [false, false, false, { ufwActive: false, firewallAllowsSmb: true }];
+    : [
+        false,
+        false,
+        { exists: false, enabled: false, status: 'missing', error: null },
+        {
+          ufwActive: false,
+          firewallAllowsSmb: true,
+          firewallStatus: 'allowed',
+          firewallWarning: null,
+          ufwError: null,
+        },
+      ];
 
   let shares = [];
   if (fs.existsSync(SMB_CONF_PATH)) {
@@ -3710,7 +3880,12 @@ async function buildSmbStatusPayload(netIfacesOverride) {
     nmbdRunning,
     ufwActive: ufwInfo.ufwActive,
     firewallAllowsSmb: ufwInfo.firewallAllowsSmb,
-    hasSambaUser,
+    firewallStatus: ufwInfo.firewallStatus,
+    firewallWarning: ufwInfo.firewallWarning,
+    ufwError: ufwInfo.ufwError,
+    hasSambaUser: sambaUserInfo.status === 'ready',
+    sambaUserStatus: sambaUserInfo.status,
+    sambaUserError: sambaUserInfo.error,
     serverIp,
     shares,
   };
@@ -3767,21 +3942,25 @@ app.post('/api/shares', requireAuth, async (req, res) => {
         proc.stdin.write(`${smbPassword}\n${smbPassword}\n`);
         proc.stdin.end();
       });
-      try {
-        await execFileAsync('smbpasswd', ['-e', 'aether'], { timeout: 3000 });
-      } catch {
-        // Already enabled
-      }
+      await execFileAsync('smbpasswd', ['-e', 'aether'], { timeout: 3000 });
     } else if (!wantsGuest) {
-      const userReady = await hasSambaAetherUser();
-      if (!userReady) {
+      const userInfo = await inspectSambaAetherUser();
+      if (userInfo.status === 'disabled') {
+        return res.status(400).json({
+          error: 'Samba user "aether" is disabled. Enter a Samba password above or click "Fix & Restart Samba" to re-enable it.',
+        });
+      }
+      if (userInfo.status !== 'ready') {
         return res.status(400).json({
           error: 'Enter a Samba password for user "aether" (min 4 characters) or enable Guest access so your PC can sign in.',
         });
       }
     }
 
-    ensureShareRootTraversable(safePath);
+    const permResult = await ensureShareFolderPermissions(safePath, {
+      guestOk: wantsGuest,
+      readOnly: Boolean(readOnly),
+    });
 
     const existingConf = fs.existsSync(SMB_CONF_PATH)
       ? fs.readFileSync(SMB_CONF_PATH, 'utf8')
@@ -3801,7 +3980,8 @@ app.post('/api/shares', requireAuth, async (req, res) => {
     });
 
     const tmpConf = path.join(os.tmpdir(), `aetheros-smb-${process.pid}-${crypto.randomBytes(6).toString('hex')}.conf`);
-    fs.writeFileSync(tmpConf, nextConf, { mode: 0o644 });
+    fs.writeFileSync(tmpConf, nextConf, { encoding: 'utf8', mode: 0o644 });
+    fs.chmodSync(tmpConf, 0o644);
     try {
       await execFileAsync('testparm', ['-s', tmpConf], { timeout: 5000 });
     } catch (testErr) {
@@ -3810,13 +3990,13 @@ app.post('/api/shares', requireAuth, async (req, res) => {
     }
     fs.rmSync(tmpConf, { force: true });
 
-    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    writeSmbConfSafe(nextConf);
     let svcResult;
     try {
       svcResult = await restartSmbServices();
     } catch (svcErr) {
       try {
-        fs.writeFileSync(SMB_CONF_PATH, existingConf, 'utf8');
+        writeSmbConfSafe(existingConf);
       } catch {
         // Ignore rollback failure
       }
@@ -3825,12 +4005,16 @@ app.post('/api/shares', requireAuth, async (req, res) => {
 
     const fwResult = await ensureUfwAllowsSmb();
     const state = await buildSmbStatusPayload();
+    const combinedWarning = [fwResult.firewallWarning, ...permResult.warnings]
+      .filter(Boolean)
+      .join(' ') || null;
+
     return res.json({
       ok: true,
       uncPath: `\\\\${state.serverIp}\\${safeName}`,
       nmbdRunning: svcResult.nmbdRunning,
       firewallAllowsSmb: fwResult.firewallAllowsSmb,
-      firewallWarning: fwResult.warning,
+      firewallWarning: combinedWarning,
       shares: state.shares,
       state,
     });
@@ -3848,6 +4032,17 @@ app.post('/api/shares/repair', requireAuth, async (_req, res) => {
       });
     }
 
+    const warnings = [];
+    // Re-enable disabled `aether` Samba account from older versions automatically
+    const userBefore = await inspectSambaAetherUser();
+    if (userBefore.exists) {
+      try {
+        await execFileAsync('smbpasswd', ['-e', 'aether'], { timeout: 3000 });
+      } catch (enErr) {
+        warnings.push(`Could not re-enable Samba user "aether": ${enErr.message}`);
+      }
+    }
+
     const existingConf = fs.existsSync(SMB_CONF_PATH)
       ? fs.readFileSync(SMB_CONF_PATH, 'utf8')
       : '[global]\n   workgroup = WORKGROUP\n';
@@ -3857,13 +4052,18 @@ app.post('/api/shares/repair', requireAuth, async (_req, res) => {
     let nextConf = ensureGlobalSmbSettings(existingConf, { requireGuestMap });
     for (const share of existingShares) {
       if (share.path && fs.existsSync(share.path)) {
-        ensureShareRootTraversable(share.path);
+        const permRes = await ensureShareFolderPermissions(share.path, {
+          guestOk: share.guestOk,
+          readOnly: share.readOnly,
+        });
+        warnings.push(...permRes.warnings);
       }
       nextConf = upsertAetherSmbShare(nextConf, share);
     }
 
     const tmpConf = path.join(os.tmpdir(), `aetheros-smb-repair-${process.pid}-${crypto.randomBytes(6).toString('hex')}.conf`);
-    fs.writeFileSync(tmpConf, nextConf, { mode: 0o644 });
+    fs.writeFileSync(tmpConf, nextConf, { encoding: 'utf8', mode: 0o644 });
+    fs.chmodSync(tmpConf, 0o644);
     try {
       await execFileAsync('testparm', ['-s', tmpConf], { timeout: 5000 });
     } catch (testErr) {
@@ -3872,12 +4072,12 @@ app.post('/api/shares/repair', requireAuth, async (_req, res) => {
     }
     fs.rmSync(tmpConf, { force: true });
 
-    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    writeSmbConfSafe(nextConf);
     try {
       await restartSmbServices();
     } catch (svcErr) {
       try {
-        fs.writeFileSync(SMB_CONF_PATH, existingConf, 'utf8');
+        writeSmbConfSafe(existingConf);
       } catch {
         // Ignore rollback failure
       }
@@ -3885,11 +4085,12 @@ app.post('/api/shares/repair', requireAuth, async (_req, res) => {
     }
 
     const fwResult = await ensureUfwAllowsSmb();
+    if (fwResult.firewallWarning) warnings.unshift(fwResult.firewallWarning);
     const state = await buildSmbStatusPayload();
     return res.json({
       ok: true,
       repairedShares: existingShares.length,
-      firewallWarning: fwResult.warning,
+      firewallWarning: warnings.filter(Boolean).join(' ') || null,
       state,
     });
   } catch (err) {
@@ -3905,7 +4106,7 @@ app.delete('/api/shares/:name', requireAuth, async (req, res) => {
     }
     const existingConf = fs.readFileSync(SMB_CONF_PATH, 'utf8');
     const nextConf = removeAetherSmbShare(existingConf, safeName);
-    fs.writeFileSync(SMB_CONF_PATH, nextConf, 'utf8');
+    writeSmbConfSafe(nextConf);
     try {
       await execFileAsync('systemctl', ['restart', 'smbd'], { timeout: 10000 });
     } catch {

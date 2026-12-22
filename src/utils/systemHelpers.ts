@@ -352,13 +352,92 @@ export function parseAetherSmbShares(smbConf: string): ManagedSmbShare[] {
   return shares;
 }
 
+const VIRTUAL_IFACE_RE = /^(?:lo|docker\d*|br-|veth|virbr|tun|tap)/i;
+const IPV4_CIDR_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/;
+
+export interface NetworkInterfaceLike {
+  iface?: string;
+  ifaceName?: string;
+  name?: string;
+  internal?: boolean;
+  ip4?: string;
+  operstate?: string;
+}
+
+export interface UfwSmbRuleCheck {
+  allowed: boolean;
+  restrictedFrom: string | null;
+  warning: string | null;
+}
+
+export function isVirtualNetworkInterface(name: string): boolean {
+  return VIRTUAL_IFACE_RE.test(String(name || '').trim());
+}
+
+export function selectPrimaryIpAddress(interfaces: NetworkInterfaceLike[] | null | undefined): string {
+  const list = Array.isArray(interfaces) ? interfaces : [];
+  const isPhysicalIpv4 = (iface: NetworkInterfaceLike) =>
+    Boolean(
+      iface &&
+        !iface.internal &&
+        iface.ip4 &&
+        !isVirtualNetworkInterface(iface.iface || iface.ifaceName || iface.name || ''),
+    );
+
+  const activePhysical = list.find((iface) => isPhysicalIpv4(iface) && iface.operstate === 'up');
+  if (activePhysical?.ip4) return activePhysical.ip4;
+
+  const anyPhysical = list.find(isPhysicalIpv4);
+  if (anyPhysical?.ip4) return anyPhysical.ip4;
+
+  const activeFallback = list.find(
+    (iface) => iface && !iface.internal && iface.ip4 && iface.operstate === 'up',
+  );
+  if (activeFallback?.ip4) return activeFallback.ip4;
+
+  const anyNonInternal = list.find((iface) => iface && !iface.internal && iface.ip4);
+  return anyNonInternal?.ip4 || '127.0.0.1';
+}
+
+export function parsePdbeditAccountFlags(stdout: string): {
+  found: boolean;
+  disabled: boolean;
+  flags: string;
+} {
+  const raw = String(stdout || '');
+  const flagsMatch = raw.match(/^\s*Account\s+Flags\s*:\s*\[([^\]]*)\]/im);
+  if (!flagsMatch) {
+    return { found: false, disabled: false, flags: '' };
+  }
+  const flags = flagsMatch[1].trim();
+  return {
+    found: true,
+    disabled: /D/i.test(flags),
+    flags,
+  };
+}
+
+function isValidIpv4OrCidr(source: string): boolean {
+  const match = IPV4_CIDR_RE.exec(String(source || '').trim());
+  if (!match) return false;
+  const octets = match.slice(1, 5).map(Number);
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  if (match[5] !== undefined) {
+    const prefix = Number(match[5]);
+    if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+  }
+  return true;
+}
+
 export function ensureGlobalSmbSettings(
   smbConf: string,
   options: { requireGuestMap?: boolean } = {},
 ): string {
   const requireGuestMap = Boolean(options.requireGuestMap);
   const raw = String(smbConf || '');
-  const hasGlobal = /^\s*\[global\]\s*$/im.test(raw);
+  const globalHeaderRe = /^\s*\[global\]\s*(?:[#;].*)?$/im;
+  const sectionHeaderRe = /^\s*\[[^\]]+\]\s*(?:[#;].*)?$/;
+  const hasGlobal = globalHeaderRe.test(raw);
   if (!hasGlobal) {
     const lines = [
       '[global]',
@@ -372,10 +451,10 @@ export function ensureGlobalSmbSettings(
   }
 
   const lines = raw.split(/\r?\n/);
-  const globalStart = lines.findIndex((l) => /^\s*\[global\]\s*$/i.test(l));
+  const globalStart = lines.findIndex((l) => /^\s*\[global\]\s*(?:[#;].*)?$/i.test(l));
   let globalEnd = lines.length;
   for (let i = globalStart + 1; i < lines.length; i++) {
-    if (/^\s*\[[^\]]+\]\s*$/.test(lines[i])) {
+    if (sectionHeaderRe.test(lines[i])) {
       globalEnd = i;
       break;
     }
@@ -423,15 +502,50 @@ export function ensureGlobalSmbSettings(
   ].join('\n');
 }
 
-export function checkUfwAllowsSmb(ufwStatus: ParsedUfwStatus | null | undefined): boolean {
-  if (!ufwStatus || !ufwStatus.active) return true;
+export function inspectUfwSmbRules(ufwStatus: ParsedUfwStatus | null | undefined): UfwSmbRuleCheck {
+  if (!ufwStatus || !ufwStatus.active) {
+    return { allowed: true, restrictedFrom: null, warning: null };
+  }
   const rules = Array.isArray(ufwStatus.rules) ? ufwStatus.rules : [];
-  return rules.some((rule) => {
-    const action = String(rule.action || '').toUpperCase();
-    if (!action.startsWith('ALLOW')) return false;
-    const to = String(rule.to || '').toLowerCase();
-    return /\bsamba\b/.test(to) || /^445(?:\/tcp)?\b/.test(to) || /\bmicrosoft-ds\b/.test(to);
-  });
+  let matchedRestrictedFrom: string | null = null;
+
+  for (const rule of rules) {
+    const action = String(rule.action || '').trim().toUpperCase();
+    if (action !== 'ALLOW' && action !== 'ALLOW IN') continue;
+
+    const rawTo = String(rule.to || '').trim();
+    const rawFrom = String(rule.from || '').trim();
+    if (/\(v6\)/i.test(rawTo) || /\(v6\)/i.test(rawFrom)) continue;
+
+    const toLower = rawTo.toLowerCase();
+    const targetsSmb =
+      /^samba(?:\s|$)/i.test(toLower) ||
+      /^445(?:\/tcp)?(?:\s|$)/i.test(toLower) ||
+      /^microsoft-ds(?:\s|$)/i.test(toLower);
+    if (!targetsSmb) continue;
+
+    const cleanFrom = rawFrom.replace(/\s+#.*$/, '').trim();
+    if (/^anywhere$/i.test(cleanFrom)) {
+      return { allowed: true, restrictedFrom: null, warning: null };
+    }
+    if (isValidIpv4OrCidr(cleanFrom)) {
+      matchedRestrictedFrom = matchedRestrictedFrom || cleanFrom;
+    }
+  }
+
+  if (matchedRestrictedFrom) {
+    return {
+      allowed: true,
+      restrictedFrom: matchedRestrictedFrom,
+      warning: `UFW allows SMB only from ${matchedRestrictedFrom}. If your PC has a different IP or subnet, update the rule to match your LAN.`,
+    };
+  }
+
+  return { allowed: false, restrictedFrom: null, warning: null };
+}
+
+export function checkUfwAllowsSmb(ufwStatus: ParsedUfwStatus | null | undefined): boolean {
+  return inspectUfwSmbRules(ufwStatus).allowed;
 }
 
 export function upsertAetherSmbShare(smbConf: string, share: ManagedSmbShare): string {
@@ -450,7 +564,7 @@ export function upsertAetherSmbShare(smbConf: string, share: ManagedSmbShare): s
     `   read only = ${isReadOnly ? 'yes' : 'no'}`,
     `   guest ok = ${isGuestOk ? 'yes' : 'no'}`,
     ...(isGuestOk
-      ? [`   public = yes`]
+      ? [`   public = yes`, `   force user = nobody`]
       : [`   valid users = aether`, `   force user = aether`]),
     `   create mask = 0664`,
     `   force create mode = 0664`,
