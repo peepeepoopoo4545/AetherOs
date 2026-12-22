@@ -194,10 +194,10 @@ export function normalizeNotificationSettings(raw) {
   return base;
 }
 
-export function formatAlertPayload({ event, title, message, severity = 'warning', hostname = 'AetherOS', version = '1.6.2', metadata = {} }) {
+export function formatAlertPayload({ event, title, message, severity = 'warning', hostname = 'AetherOS', version = '1.6.3', metadata = {} }) {
   return {
     source: 'AetherOS',
-    version: String(version || '1.6.2'),
+    version: String(version || '1.6.3'),
     hostname: String(hostname || 'AetherOS'),
     event: String(event || 'test'),
     severity: String(severity || 'info'),

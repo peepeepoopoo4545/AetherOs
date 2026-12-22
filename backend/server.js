@@ -44,6 +44,21 @@ import {
   validateFormatFilesystem,
 } from './driveFormat.js';
 import {
+  analyzeAptGpuInstallFailure,
+  deriveNvidiaUtilsPackage,
+  detectContainerOrWsl,
+  findOrphanedBootKernelVersions,
+} from './gpuPreflight.js';
+import {
+  isPersistedInFstab,
+  isUnmountedDirOnRootDisk,
+  mergeLsblkWithProcMounts,
+  parseFstabEntries,
+  parseProcMounts,
+  upsertFstabUuidEntry,
+  validateFsUuid,
+} from './storagePersist.js';
+import {
   assertSafeRegistryUrlResolved,
   isSafeHttpsUrl,
   normalizeDockerHubResult,
@@ -1334,8 +1349,71 @@ async function startCloudflareTunnelContainer(token) {
   };
 }
 
-// --- GPU Driver Detection & Guided Ubuntu Installation ---
+// --- GPU Driver Detection, Pre-Flight & Guided Ubuntu Installation ---
 let gpuDriverInstallInProgress = false;
+
+function resolveSystemBinary(name) {
+  const candidates = [`/usr/bin/${name}`, `/bin/${name}`, `/usr/sbin/${name}`, `/sbin/${name}`];
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return name;
+}
+
+async function detectHostEnvironment() {
+  let detectVirtOutput = '';
+  try {
+    const { stdout } = await execFileAsync(resolveSystemBinary('systemd-detect-virt'), ['--container'], {
+      timeout: 3000,
+    });
+    detectVirtOutput = stdout.trim();
+  } catch (err) {
+    detectVirtOutput = typeof err?.stdout === 'string' ? err.stdout.trim() : '';
+  }
+  let procOsRelease = '';
+  try {
+    procOsRelease = fs.readFileSync('/proc/sys/kernel/osrelease', 'utf8');
+  } catch {
+    procOsRelease = os.release() || '';
+  }
+  const hasDockerEnv = fs.existsSync('/.dockerenv');
+  const hasContainerEnv = fs.existsSync('/run/.containerenv');
+  return detectContainerOrWsl({
+    detectVirtOutput,
+    hasDockerEnv,
+    hasContainerEnv,
+    procOsRelease,
+  });
+}
+
+function getRunningKernelVersion() {
+  try {
+    return os.release().trim();
+  } catch {
+    return '';
+  }
+}
+
+function findOrphanedBootKernels(runningKernel) {
+  let bootEntries = [];
+  let moduleDirs = [];
+  try {
+    bootEntries = fs.readdirSync('/boot');
+  } catch {
+    bootEntries = [];
+  }
+  try {
+    moduleDirs = fs.readdirSync('/lib/modules');
+  } catch {
+    moduleDirs = [];
+  }
+  return findOrphanedBootKernelVersions({ bootEntries, moduleDirs, runningKernel });
+}
 
 async function isDebPackageInstalled(pkgName) {
   try {
@@ -1349,7 +1427,16 @@ async function isDebPackageInstalled(pkgName) {
 }
 
 async function detectGpuDriverStatus() {
-  const gpu = await detectHostGpuCapabilities();
+  const [gpu, envInfo] = await Promise.all([
+    detectHostGpuCapabilities(),
+    detectHostEnvironment(),
+  ]);
+  const runningKernel = getRunningKernelVersion();
+  const kernelModulesPresent = runningKernel
+    ? fs.existsSync(path.join('/lib/modules', runningKernel))
+    : true;
+  const orphanedKernels = findOrphanedBootKernels(runningKernel);
+
   let allGpus = [];
   try {
     const { stdout } = await execFileAsync('lspci', ['-nn'], { timeout: 4000 });
@@ -1386,6 +1473,10 @@ async function detectGpuDriverStatus() {
       availablePackages: [],
       needsInstall: false,
       requiresReboot: false,
+      environmentType: envInfo.environmentType,
+      environmentReason: envInfo.reason || undefined,
+      kernelModulesPresent,
+      orphanedBootKernels: orphanedKernels.length,
       message: 'No dedicated NVIDIA, AMD, or Intel GPU was detected on this host.',
       allGpus: [],
     };
@@ -1419,11 +1510,16 @@ async function detectGpuDriverStatus() {
     }
 
     const needsInstall = !driverInstalled || !containerToolkitInstalled;
-    const message = !driverInstalled
-      ? `Detected ${model} without active drivers. Install ${recommendedPackage} and NVIDIA Container Toolkit to enable hardware acceleration.`
-      : !containerToolkitInstalled
-        ? `${model} driver ${gpu.driverVersion} is active, but NVIDIA Container Toolkit is missing. Install it so Docker containers can use your GPU.`
-        : `${model} is ready with driver ${gpu.driverVersion} and NVIDIA Container Toolkit.`;
+    let message;
+    if (envInfo.isContainerOrWsl && !driverInstalled) {
+      message = envInfo.reason;
+    } else if (!driverInstalled) {
+      message = `Detected ${model} without active drivers. Install ${recommendedPackage} and NVIDIA Container Toolkit to enable hardware acceleration.`;
+    } else if (!containerToolkitInstalled) {
+      message = `${model} driver ${gpu.driverVersion} is active, but NVIDIA Container Toolkit is missing. Install it so Docker containers can use your GPU.`;
+    } else {
+      message = `${model} is ready with driver ${gpu.driverVersion} and NVIDIA Container Toolkit.`;
+    }
 
     return {
       detected: true,
@@ -1437,6 +1533,10 @@ async function detectGpuDriverStatus() {
       availablePackages,
       needsInstall,
       requiresReboot: false,
+      environmentType: envInfo.environmentType,
+      environmentReason: envInfo.reason || undefined,
+      kernelModulesPresent,
+      orphanedBootKernels: orphanedKernels.length,
       message,
       allGpus,
     };
@@ -1448,9 +1548,12 @@ async function detectGpuDriverStatus() {
   const pkgInstalled = primaryPkg ? await isDebPackageInstalled(primaryPkg) : false;
   const driverInstalled = Boolean(gpu.hasDri && pkgInstalled);
   const needsInstall = !driverInstalled;
-  const message = !driverInstalled
-    ? `Detected ${model}. Install ${primaryPkg} for optimal VA-API hardware transcoding in Docker apps.`
-    : `${model} is ready with hardware acceleration via /dev/dri.`;
+  const message =
+    envInfo.isContainerOrWsl && !driverInstalled
+      ? envInfo.reason
+      : !driverInstalled
+        ? `Detected ${model}. Install ${primaryPkg} for optimal VA-API hardware transcoding in Docker apps.`
+        : `${model} is ready with hardware acceleration via /dev/dri.`;
 
   return {
     detected: true,
@@ -1464,6 +1567,10 @@ async function detectGpuDriverStatus() {
     availablePackages: defaultPkgs,
     needsInstall,
     requiresReboot: false,
+    environmentType: envInfo.environmentType,
+    environmentReason: envInfo.reason || undefined,
+    kernelModulesPresent,
+    orphanedBootKernels: orphanedKernels.length,
     message,
     allGpus,
   };
@@ -1471,30 +1578,114 @@ async function detectGpuDriverStatus() {
 
 function runCommandStreaming(cmd, args, { env, cwd, onLine }) {
   return new Promise((resolve, reject) => {
+    const commandStr = `${cmd} ${args.join(' ')}`.trim();
     const child = spawn(cmd, args, {
       shell: false,
       cwd: cwd || undefined,
       env: env || process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let buffer = '';
-    const flushChunk = (chunk) => {
-      buffer += chunk.toString('utf8');
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed) onLine(trimmed.slice(0, 260));
-      }
+    const combinedTail = [];
+    const stderrTail = [];
+    const pushLine = (target, line) => {
+      target.push(line);
+      if (target.length > 80) target.shift();
     };
-    child.stdout.on('data', flushChunk);
-    child.stderr.on('data', flushChunk);
+    const makeFlusher = (isStderr) => {
+      let buffer = '';
+      return {
+        push(chunk) {
+          buffer += chunk.toString('utf8');
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            const clipped = trimmed.slice(0, 260);
+            pushLine(combinedTail, clipped);
+            if (isStderr) pushLine(stderrTail, clipped);
+            onLine(clipped);
+          }
+        },
+        flush() {
+          const trimmed = buffer.trim();
+          if (!trimmed) return;
+          const clipped = trimmed.slice(0, 260);
+          pushLine(combinedTail, clipped);
+          if (isStderr) pushLine(stderrTail, clipped);
+          onLine(clipped);
+          buffer = '';
+        },
+      };
+    };
+    const outFlusher = makeFlusher(false);
+    const errFlusher = makeFlusher(true);
+    child.stdout.on('data', (chunk) => outFlusher.push(chunk));
+    child.stderr.on('data', (chunk) => errFlusher.push(chunk));
     child.on('error', reject);
     child.on('close', (code) => {
-      if (buffer.trim()) onLine(buffer.trim().slice(0, 260));
-      if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited with status ${code}`));
+      outFlusher.flush();
+      errFlusher.flush();
+      if (code === 0) {
+        resolve({ output: combinedTail.join('\n'), stderr: stderrTail.join('\n'), command: commandStr });
+      } else {
+        const err = new Error(`${cmd} exited with status ${code}`);
+        err.exitCode = code;
+        err.command = commandStr;
+        err.stderr = stderrTail.join('\n');
+        err.output = combinedTail.join('\n');
+        reject(err);
+      }
     });
+  });
+}
+
+async function cleanupOrphanedBootKernels(send) {
+  const runningKernel = getRunningKernelVersion();
+  const orphans = findOrphanedBootKernels(runningKernel);
+  if (orphans.length === 0) {
+    return 0;
+  }
+  let removed = 0;
+  for (const orphan of orphans) {
+    send({
+      step: 'preflight',
+      message: `Found orphaned /boot entries for missing kernel modules ${orphan.version}: ${orphan.files.join(', ')}`,
+    });
+    for (const fileName of orphan.files) {
+      const fullPath = path.join('/boot', fileName);
+      try {
+        const resolved = path.resolve(fullPath);
+        if (resolved.startsWith('/boot/') && fs.existsSync(resolved)) {
+          fs.unlinkSync(resolved);
+          removed += 1;
+          send({ step: 'preflight', message: `Removed orphaned boot file ${resolved}` });
+        }
+      } catch (err) {
+        send({
+          step: 'preflight',
+          message: `Warning: could not remove ${fullPath}: ${err.message}`,
+        });
+      }
+    }
+  }
+  return removed;
+}
+
+async function runAptDpkgRecovery(aptEnv, send) {
+  send({ step: 'repair', message: 'Running dpkg --configure -a to finish interrupted packages…' });
+  try {
+    await runCommandStreaming('dpkg', ['--configure', '-a'], {
+      env: aptEnv,
+      onLine: (line) => send({ step: 'repair', message: line }),
+    });
+  } catch (err) {
+    send({ step: 'repair', message: `dpkg --configure -a warning: ${err.message}` });
+  }
+  send({ step: 'repair', message: 'Running apt-get install -f -y to repair broken dependencies…' });
+  await runCommandStreaming('apt-get', ['install', '-f', '-y'], {
+    env: aptEnv,
+    onLine: (line) => send({ step: 'repair', message: line }),
   });
 }
 
@@ -1539,19 +1730,111 @@ async function handleStreamGpuDriverInstall(req, res) {
     }
   };
 
-  const aptEnv = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+  const aptEnv = {
+    ...process.env,
+    DEBIAN_FRONTEND: 'noninteractive',
+    APT_LISTCHANGES_FRONTEND: 'none',
+    NEEDRESTART_MODE: 'l',
+  };
   let requiresReboot = false;
+  const installUtilsOnly = Boolean(req.body?.installUtilsOnly);
 
   try {
-    send({ step: 'prepare', message: `Preparing driver installation for ${status.model}...` });
+    // 1. Container & WSL Pre-Flight Check
+    const envInfo = await detectHostEnvironment();
+    if (envInfo.isContainerOrWsl) {
+      send({ step: 'preflight', message: envInfo.reason });
+      if (status.vendor === 'nvidia' && installUtilsOnly) {
+        const utilsPkg = deriveNvidiaUtilsPackage(safePkg);
+        if (utilsPkg) {
+          send({
+            step: 'apt',
+            message: `Installing user-space utilities only (${utilsPkg}) without kernel modules or initramfs…`,
+          });
+          await runCommandStreaming('apt-get', ['update', '-y'], {
+            env: aptEnv,
+            onLine: (line) => send({ step: 'apt', message: line }),
+          });
+          await runCommandStreaming('apt-get', ['install', '-y', '--no-install-recommends', utilsPkg], {
+            env: aptEnv,
+            onLine: (line) => send({ step: 'driver', message: line }),
+          });
+          send({
+            step: 'done',
+            done: true,
+            requiresReboot: false,
+            skippedContainer: true,
+            message: `Installed user-space ${utilsPkg}. Kernel GPU driver remains managed by the host.`,
+          });
+          return;
+        }
+      }
+      send({
+        step: 'done',
+        done: true,
+        requiresReboot: false,
+        skippedContainer: true,
+        environmentType: envInfo.environmentType,
+        message: envInfo.reason,
+      });
+      return;
+    }
+
+    // 2. Clean interrupted dpkg states and orphaned /boot entries before installing
+    send({ step: 'preflight', message: 'Running pre-flight dpkg and kernel module checks…' });
+    await cleanupOrphanedBootKernels(send);
+    try {
+      await runCommandStreaming('dpkg', ['--configure', '-a'], {
+        env: aptEnv,
+        onLine: (line) => send({ step: 'preflight', message: line }),
+      });
+    } catch (preDpkgErr) {
+      send({
+        step: 'preflight',
+        message: `Pre-flight dpkg notice: ${preDpkgErr.message}`,
+      });
+    }
+
+    send({ step: 'prepare', message: `Refreshing package index for ${status.model}…` });
     await runCommandStreaming('apt-get', ['update', '-y'], {
       env: aptEnv,
       onLine: (line) => send({ step: 'apt', message: line }),
     });
 
+    // 3. Bare-metal kernel module directory check
+    const runningKernel = getRunningKernelVersion();
+    const runningModulesDir = runningKernel ? path.join('/lib/modules', runningKernel) : '';
+    if (runningModulesDir && !fs.existsSync(runningModulesDir)) {
+      send({
+        step: 'preflight',
+        message: `Missing kernel module directory ${runningModulesDir}. Attempting to install linux-headers-${runningKernel} and linux-modules-${runningKernel} first…`,
+      });
+      try {
+        await runCommandStreaming(
+          'apt-get',
+          ['install', '-y', `linux-headers-${runningKernel}`, `linux-modules-${runningKernel}`],
+          {
+            env: aptEnv,
+            onLine: (line) => send({ step: 'preflight', message: line }),
+          },
+        );
+      } catch (modErr) {
+        send({
+          step: 'error',
+          error: true,
+          done: true,
+          suggestRepair: true,
+          failedCommand: modErr.command || `apt-get install -y linux-headers-${runningKernel} linux-modules-${runningKernel}`,
+          stderrExcerpt: modErr.stderr || modErr.output || modErr.message,
+          message: `Cannot safely install GPU kernel drivers because ${runningModulesDir} is missing and kernel headers/modules could not be installed automatically. Reboot into an installed kernel or install headers manually first.`,
+        });
+        return;
+      }
+    }
+
     if (status.vendor === 'nvidia') {
       if (!status.driverInstalled || req.body?.forceDriver === true) {
-        send({ step: 'driver', message: `Installing ${safePkg} (this may take a few minutes)...` });
+        send({ step: 'driver', message: `Installing ${safePkg} (this may take a few minutes)…` });
         await runCommandStreaming('apt-get', ['install', '-y', safePkg], {
           env: aptEnv,
           onLine: (line) => send({ step: 'driver', message: line }),
@@ -1565,7 +1848,7 @@ async function handleStreamGpuDriverInstall(req, res) {
       }
 
       if (!status.containerToolkitInstalled) {
-        send({ step: 'toolkit', message: 'Installing NVIDIA Container Toolkit repository & package...' });
+        send({ step: 'toolkit', message: 'Installing NVIDIA Container Toolkit repository & package…' });
         const keyringUrl = 'https://nvidia.github.io/libnvidia-container/gpgkey';
         const listUrl = 'https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list';
         const keyResp = await fetch(keyringUrl, { signal: AbortSignal.timeout(15000) });
@@ -1614,7 +1897,7 @@ async function handleStreamGpuDriverInstall(req, res) {
     } else {
       const pkgs = status.availablePackages.length > 0 ? status.availablePackages : [safePkg];
       const safePkgs = pkgs.map((p) => validateGpuDriverPackage(p, status.vendor, status.availablePackages));
-      send({ step: 'driver', message: `Installing ${safePkgs.join(', ')}...` });
+      send({ step: 'driver', message: `Installing ${safePkgs.join(', ')}…` });
       await runCommandStreaming('apt-get', ['install', '-y', ...safePkgs], {
         env: aptEnv,
         onLine: (line) => send({ step: 'driver', message: line }),
@@ -1630,11 +1913,86 @@ async function handleStreamGpuDriverInstall(req, res) {
         : `GPU acceleration packages installed and configured for ${status.model}.`,
     });
   } catch (err) {
+    const analysis = analyzeAptGpuInstallFailure(
+      `${err.output || ''}\n${err.stderr || ''}\n${err.message || ''}`,
+      err.command || 'apt-get install',
+    );
+    if (analysis.isDracutOrInitramfs || analysis.isDpkgBroken) {
+      send({
+        step: 'repair',
+        message: 'Attempting automatic dpkg recovery after package error…',
+      });
+      try {
+        await runAptDpkgRecovery(aptEnv, send);
+      } catch (recErr) {
+        send({
+          step: 'repair',
+          message: `Automatic recovery could not complete: ${recErr.message}`,
+        });
+      }
+    }
     send({
       step: 'error',
       error: true,
       done: true,
-      message: `GPU driver installation failed: ${err.message}`,
+      suggestRepair: true,
+      failedCommand: analysis.command,
+      stderrExcerpt: analysis.stderrExcerpt || err.message,
+      message: `${analysis.summary} (${err.message})`,
+    });
+  } finally {
+    gpuDriverInstallInProgress = false;
+    res.end();
+  }
+}
+
+async function handleStreamGpuDriverRepair(_req, res) {
+  if (gpuDriverInstallInProgress) {
+    return res.status(409).json({ error: 'A GPU driver operation is already running.' });
+  }
+  gpuDriverInstallInProgress = true;
+  res.setHeader('Content-Type', 'application/x-ndjson');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.flushHeaders?.();
+
+  const send = (ev) => {
+    try {
+      res.write(`${JSON.stringify(ev)}\n`);
+    } catch {
+      // Client disconnected
+    }
+  };
+  const aptEnv = {
+    ...process.env,
+    DEBIAN_FRONTEND: 'noninteractive',
+    APT_LISTCHANGES_FRONTEND: 'none',
+    NEEDRESTART_MODE: 'l',
+  };
+
+  try {
+    send({ step: 'repair', message: 'Scanning for orphaned /boot kernel entries…' });
+    const removed = await cleanupOrphanedBootKernels(send);
+    if (removed > 0) {
+      send({ step: 'repair', message: `Cleaned up ${removed} orphaned /boot file(s).` });
+    } else {
+      send({ step: 'repair', message: 'No orphaned /boot kernel entries found.' });
+    }
+    await runAptDpkgRecovery(aptEnv, send);
+    send({
+      step: 'done',
+      done: true,
+      requiresReboot: false,
+      message: 'Package state repaired (dpkg --configure -a & apt-get install -f -y complete). You can retry driver installation now.',
+    });
+  } catch (err) {
+    send({
+      step: 'error',
+      error: true,
+      done: true,
+      suggestRepair: true,
+      failedCommand: err.command || 'apt-get install -f -y',
+      stderrExcerpt: err.stderr || err.output || err.message,
+      message: `Package repair failed: ${err.message}`,
     });
   } finally {
     gpuDriverInstallInProgress = false;
@@ -1652,12 +2010,20 @@ app.get('/api/gpu/drivers', requireAuth, async (_req, res) => {
 });
 
 app.post('/api/gpu/drivers/install', requireAuth, handleStreamGpuDriverInstall);
+app.post('/api/gpu/drivers/repair', requireAuth, handleStreamGpuDriverRepair);
 
 app.post('/api/setup/gpu/install', async (req, res) => {
   if (hasAnyAdminCredential()) {
     return res.status(403).json({ error: 'Initial setup has already been completed.' });
   }
   return handleStreamGpuDriverInstall(req, res);
+});
+
+app.post('/api/setup/gpu/repair', async (req, res) => {
+  if (hasAnyAdminCredential()) {
+    return res.status(403).json({ error: 'Initial setup has already been completed.' });
+  }
+  return handleStreamGpuDriverRepair(req, res);
 });
 
 // --- One-Time First-Run Setup Wizard Endpoints ---
@@ -3207,62 +3573,201 @@ app.get('/api/hub/inspect', requireAuth, async (req, res) => {
   }
 });
 
-// --- Protected Drive Management Endpoints ---
-app.get('/api/drives', requireAuth, async (_req, res) => {
+// --- Protected Drive Management Endpoints (Live Kernel Mounts + Persistent UUID fstab) ---
+const FSTAB_PATH = '/etc/fstab';
+
+function readLiveProcMounts() {
   try {
-    const fsList = await si.fsSize();
-    const mounted = (fsList || []).map((d) => ({
-      fs: d.fs,
-      type: d.type,
-      mount: d.mount,
-      sizeBytes: d.size || 0,
-      usedBytes: d.used || 0,
-      availableBytes: d.available || Math.max(0, (d.size || 0) - (d.used || 0)),
-      usePercent: Math.round((d.use || 0) * 10) / 10,
-      protected: isSystemMountProtected(d.mount || '/'),
-    }));
+    return parseProcMounts(fs.readFileSync('/proc/mounts', 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function readLiveFstabEntries() {
+  try {
+    return parseFstabEntries(fs.readFileSync(FSTAB_PATH, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+async function lookupDeviceUuidAndFstype(devicePath) {
+  const lsblkBin = resolveSystemBinary('lsblk');
+  try {
+    const { stdout } = await execFileAsync(
+      lsblkBin,
+      ['-no', 'UUID,FSTYPE', devicePath],
+      { timeout: 4000 },
+    );
+    const firstLine = stdout.split(/\r?\n/).find((l) => l.trim()) || '';
+    const parts = firstLine.trim().split(/\s+/);
+    const uuid = validateFsUuid(parts[0]) || '';
+    const fstype = parts[1] || '';
+    if (uuid) return { uuid, fstype };
+  } catch {
+    // Fallback to blkid below
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      resolveSystemBinary('blkid'),
+      ['-s', 'UUID', '-s', 'TYPE', '-o', 'export', devicePath],
+      { timeout: 4000 },
+    );
+    const uuidMatch = stdout.match(/^UUID=(.+)$/m);
+    const typeMatch = stdout.match(/^TYPE=(.+)$/m);
+    return {
+      uuid: uuidMatch ? validateFsUuid(uuidMatch[1]) || '' : '',
+      fstype: typeMatch ? typeMatch[1].trim() : '',
+    };
+  } catch {
+    return { uuid: '', fstype: '' };
+  }
+}
+
+async function persistDriveInFstab({ devicePath, preferredUuid, mountPoint, fstype }) {
+  const probed = await lookupDeviceUuidAndFstype(devicePath);
+  const resolvedUuid = validateFsUuid(preferredUuid) || probed.uuid;
+  const resolvedFstype = fstype || probed.fstype || 'auto';
+  if (!resolvedUuid) {
+    return { persisted: false, uuid: '', warning: 'Filesystem UUID not available; mount succeeded for this session.' };
+  }
+  if (!fs.existsSync(FSTAB_PATH)) {
+    return { persisted: false, uuid: resolvedUuid, warning: '/etc/fstab not found on this host.' };
+  }
+  const existing = fs.readFileSync(FSTAB_PATH, 'utf8');
+  const updated = upsertFstabUuidEntry(existing, {
+    uuid: resolvedUuid,
+    mountPoint,
+    fstype: resolvedFstype,
+  });
+  if (updated !== existing) {
+    const backupPath = `${FSTAB_PATH}.aetheros.bak`;
+    try {
+      fs.writeFileSync(backupPath, existing, { encoding: 'utf8', mode: 0o644 });
+    } catch {
+      // Best-effort backup
+    }
+    const tmpPath = path.join(path.dirname(FSTAB_PATH), `.fstab.aetheros.${process.pid}.tmp`);
+    fs.writeFileSync(tmpPath, updated, { encoding: 'utf8', mode: 0o644 });
+    fs.chmodSync(tmpPath, 0o644);
+    fs.renameSync(tmpPath, FSTAB_PATH);
+  }
+  try {
+    await execFileAsync(resolveSystemBinary('systemctl'), ['daemon-reload'], { timeout: 6000 });
+  } catch {
+    // Non-systemd containers ignore daemon-reload
+  }
+  return { persisted: true, uuid: resolvedUuid, fstype: resolvedFstype };
+}
+
+async function isMountpointActive(mountPath) {
+  try {
+    await execFileAsync(resolveSystemBinary('mountpoint'), ['-q', mountPath], { timeout: 3000 });
+    return true;
+  } catch {
+    const mounts = readLiveProcMounts();
+    const norm = String(mountPath || '').replace(/\/+$/, '');
+    return mounts.some((m) => String(m.mountpoint || '').replace(/\/+$/, '') === norm);
+  }
+}
+
+app.get('/api/drives', requireAuth, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const lsblkBin = resolveSystemBinary('lsblk');
+    const procMounts = readLiveProcMounts();
+    const fstabEntries = readLiveFstabEntries();
+
+    const [fsList, lsblkResult] = await Promise.all([
+      si.fsSize().catch(() => []),
+      execFileAsync(
+        lsblkBin,
+        ['-J', '-b', '-o', 'NAME,PATH,UUID,LABEL,FSTYPE,SIZE,FSAVAIL,FSUSE%,MOUNTPOINT,MOUNTPOINTS,MODEL,TYPE'],
+        { timeout: 5000 },
+      ).catch(() => ({ stdout: '{}' })),
+    ]);
 
     let blockDevices = [];
     try {
-      const { stdout } = await execFileAsync(
-        'lsblk',
-        ['-J', '-b', '-o', 'NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,LABEL'],
-        { timeout: 4000 },
-      );
-      const parsed = JSON.parse(stdout || '{}');
-      const flatten = (nodes, parentModel = '') => {
-        const list = [];
-        for (const node of nodes || []) {
-          const model = node.model || parentModel || '';
-          const devPath = node.path || (node.name ? `/dev/${node.name}` : '');
-          const rawMount =
-            typeof node.mountpoint === 'string' && node.mountpoint.trim()
-              ? node.mountpoint.trim()
-              : Array.isArray(node.mountpoints)
-                ? node.mountpoints.find((m) => typeof m === 'string' && m.trim())?.trim() || null
-                : null;
-          list.push({
-            name: node.name || '',
-            path: devPath,
-            sizeBytes: Number(node.size) || 0,
-            type: node.type || 'disk',
-            fstype: node.fstype || '',
-            mountpoint: rawMount,
-            model: model.trim(),
-            label: node.label || '',
-          });
-          if (Array.isArray(node.children)) {
-            list.push(...flatten(node.children, model));
-          }
-        }
-        return list;
-      };
-      blockDevices = flatten(parsed.blockdevices || []);
+      const parsed = JSON.parse(lsblkResult.stdout || '{}');
+      const merged = mergeLsblkWithProcMounts(parsed.blockdevices || [], procMounts);
+      blockDevices = merged.map((dev) => ({
+        name: dev.name,
+        path: dev.path,
+        uuid: dev.uuid || undefined,
+        sizeBytes: dev.sizeBytes || 0,
+        fsavailBytes: dev.fsavailBytes,
+        usePercent: dev.usePercent,
+        type: dev.type || 'disk',
+        fstype: dev.fstype || '',
+        mountpoint: dev.mountpoint || null,
+        mountpoints: dev.mountpoints,
+        model: dev.model || '',
+        label: dev.label || '',
+        persistedInFstab: isPersistedInFstab(fstabEntries, {
+          uuid: dev.uuid,
+          mountpoint: dev.mountpoint,
+        }),
+      }));
     } catch {
       blockDevices = [];
     }
 
-    return res.json({ mounted, blockDevices, appsBaseDir: APPS_BASE_DIR });
+    const byMount = new Map();
+    const devByMount = new Map();
+    for (const dev of blockDevices) {
+      for (const mp of dev.mountpoints || []) {
+        if (mp) devByMount.set(mp, dev);
+      }
+    }
+
+    for (const d of fsList || []) {
+      const mount = d.mount || '/';
+      const matchedDev = devByMount.get(mount);
+      byMount.set(mount, {
+        fs: d.fs || matchedDev?.path || '',
+        type: d.type || matchedDev?.fstype || '',
+        mount,
+        uuid: matchedDev?.uuid || undefined,
+        sizeBytes: d.size || matchedDev?.sizeBytes || 0,
+        usedBytes: d.used || 0,
+        availableBytes: d.available ?? matchedDev?.fsavailBytes ?? Math.max(0, (d.size || 0) - (d.used || 0)),
+        usePercent: Math.round((d.use || matchedDev?.usePercent || 0) * 10) / 10,
+        protected: isSystemMountProtected(mount),
+        persistedInFstab: isPersistedInFstab(fstabEntries, {
+          uuid: matchedDev?.uuid,
+          mountpoint: mount,
+        }),
+      });
+    }
+
+    // Supplement with live /proc/mounts block devices omitted by systeminformation
+    for (const pm of procMounts) {
+      if (!pm.device.startsWith('/dev/') || byMount.has(pm.mountpoint)) continue;
+      if (pm.mountpoint.startsWith('/snap/')) continue;
+      const matchedDev = devByMount.get(pm.mountpoint);
+      const total = matchedDev?.sizeBytes || 0;
+      const avail = matchedDev?.fsavailBytes ?? 0;
+      const used = total > 0 && avail >= 0 ? Math.max(0, total - avail) : 0;
+      byMount.set(pm.mountpoint, {
+        fs: pm.device,
+        type: pm.fstype,
+        mount: pm.mountpoint,
+        uuid: matchedDev?.uuid || undefined,
+        sizeBytes: total,
+        usedBytes: used,
+        availableBytes: avail,
+        usePercent: matchedDev?.usePercent ?? (total > 0 ? Math.round((used / total) * 1000) / 10 : 0),
+        protected: isSystemMountProtected(pm.mountpoint),
+        persistedInFstab: isPersistedInFstab(fstabEntries, {
+          uuid: matchedDev?.uuid,
+          mountpoint: pm.mountpoint,
+        }),
+      });
+    }
+
+    return res.json({ mounted: [...byMount.values()], blockDevices, appsBaseDir: APPS_BASE_DIR });
   } catch (err) {
     return res.status(500).json({ error: `Failed to inspect drives: ${err.message}` });
   }
@@ -3270,7 +3775,7 @@ app.get('/api/drives', requireAuth, async (_req, res) => {
 
 app.post('/api/drives/mount', requireAuth, async (req, res) => {
   try {
-    const { device, label } = req.body || {};
+    const { device, label, uuid: requestedUuid } = req.body || {};
     const safeDevice = validateBlockDevicePath(device);
     const mountPoint = buildSafeMountPoint(label || safeDevice);
 
@@ -3282,7 +3787,24 @@ app.post('/api/drives/mount', requireAuth, async (req, res) => {
     } catch {
       // Ignore chmod errors on existing mounts
     }
-    await execFileAsync('mount', [safeDevice, mountPoint], { timeout: 15000 });
+
+    const probed = await lookupDeviceUuidAndFstype(safeDevice);
+    const safeUuid = validateFsUuid(requestedUuid) || probed.uuid;
+    const mountBin = resolveSystemBinary('mount');
+
+    const alreadyMounted = await isMountpointActive(mountPoint);
+    if (!alreadyMounted) {
+      if (safeUuid) {
+        try {
+          await execFileAsync(mountBin, [`UUID=${safeUuid}`, mountPoint], { timeout: 15000 });
+        } catch {
+          await execFileAsync(mountBin, [safeDevice, mountPoint], { timeout: 15000 });
+        }
+      } else {
+        await execFileAsync(mountBin, [safeDevice, mountPoint], { timeout: 15000 });
+      }
+    }
+
     try {
       const stat = fs.lstatSync(mountPoint);
       if (stat.isDirectory() && !stat.isSymbolicLink() && (stat.mode & 0o055) !== 0o055) {
@@ -3291,7 +3813,27 @@ app.post('/api/drives/mount', requireAuth, async (req, res) => {
     } catch {
       // Ignore chmod errors on non-POSIX filesystems (FAT/exFAT/NTFS)
     }
-    return res.json({ ok: true, device: safeDevice, mountPoint });
+
+    const active = await isMountpointActive(mountPoint);
+    if (!active) {
+      return res.status(500).json({ error: `Mount command completed but ${mountPoint} is not an active kernel mount.` });
+    }
+
+    const fstabResult = await persistDriveInFstab({
+      devicePath: safeDevice,
+      preferredUuid: safeUuid,
+      mountPoint,
+      fstype: probed.fstype,
+    });
+
+    return res.json({
+      ok: true,
+      device: safeDevice,
+      uuid: fstabResult.uuid || safeUuid || undefined,
+      mountPoint,
+      persistedInFstab: fstabResult.persisted,
+      warning: fstabResult.warning || undefined,
+    });
   } catch (err) {
     return res.status(500).json({ error: `Mount failed: ${err.message}` });
   }
@@ -3317,9 +3859,10 @@ app.post('/api/drives/format', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Typed device confirmation is required.' });
     }
 
+    const lsblkBin = resolveSystemBinary('lsblk');
     const { stdout: lsblkOut } = await execFileAsync(
-      'lsblk',
-      ['-J', '-b', '-o', 'NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,MOUNTPOINTS,MODEL,LABEL'],
+      lsblkBin,
+      ['-J', '-b', '-o', 'NAME,PATH,UUID,SIZE,TYPE,FSTYPE,MOUNTPOINT,MOUNTPOINTS,MODEL,LABEL'],
       { timeout: 6000 },
     );
     const parsedLsblk = JSON.parse(lsblkOut || '{}');
@@ -3364,7 +3907,10 @@ app.post('/api/drives/format', requireAuth, async (req, res) => {
         }
       }
       const timeoutMs = s.step === 'format' ? 180000 : 30000;
-      await execFileAsync(s.cmd, s.args, { timeout: timeoutMs });
+      const bin = s.cmd === 'mount' || s.cmd === 'umount' || s.cmd === 'lsblk'
+        ? resolveSystemBinary(s.cmd)
+        : s.cmd;
+      await execFileAsync(bin, s.args, { timeout: timeoutMs });
       if (s.step === 'mount' && s.mountPoint) {
         try {
           const stat = fs.lstatSync(s.mountPoint);
@@ -3378,13 +3924,27 @@ app.post('/api/drives/format', requireAuth, async (req, res) => {
       completedSteps.push({ step: s.step, message: s.message });
     }
 
+    const fstabResult = await persistDriveInFstab({
+      devicePath: plan.targetPartition,
+      mountPoint: plan.mountPoint,
+      fstype: plan.filesystem,
+    });
+    if (fstabResult.persisted) {
+      completedSteps.push({
+        step: 'fstab',
+        message: `Persisted UUID=${fstabResult.uuid} in /etc/fstab (defaults,nofail,x-systemd.device-timeout=10s).`,
+      });
+    }
+
     return res.json({
       ok: true,
       device: plan.effectiveTarget,
       partition: plan.targetPartition,
+      uuid: fstabResult.uuid || undefined,
       filesystem: plan.filesystem,
       label: plan.label,
       mountPoint: plan.mountPoint,
+      persistedInFstab: fstabResult.persisted,
       steps: completedSteps,
     });
   } catch (err) {
@@ -3415,7 +3975,7 @@ app.post('/api/drives/unmount', requireAuth, async (req, res) => {
       let mountPoints = [];
       try {
         const { stdout } = await execFileAsync(
-          'lsblk',
+          resolveSystemBinary('lsblk'),
           ['-J', '-o', 'PATH,MOUNTPOINT,MOUNTPOINTS', cleanTarget],
           { timeout: 4000 },
         );
@@ -3431,18 +3991,10 @@ app.post('/api/drives/unmount', requireAuth, async (req, res) => {
           }
         }
       } catch {
-        // Fallback to /proc/mounts lookup
-        try {
-          const procMounts = fs.readFileSync('/proc/mounts', 'utf8');
-          for (const line of procMounts.split(/\r?\n/)) {
-            const parts = line.split(/\s+/);
-            if (parts[0] === cleanTarget && parts[1]) {
-              mountPoints.push(parts[1]);
-            }
-          }
-        } catch {
-          mountPoints = [];
-        }
+        const procMounts = readLiveProcMounts();
+        mountPoints = procMounts
+          .filter((m) => m.device === cleanTarget && m.mountpoint)
+          .map((m) => m.mountpoint);
       }
       if (mountPoints.some((mp) => isSystemMountProtected(mp))) {
         return res.status(403).json({ error: 'Cannot unmount a protected system filesystem.' });
@@ -3451,7 +4003,7 @@ app.post('/api/drives/unmount', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'Cannot unmount a protected system filesystem.' });
     }
 
-    await execFileAsync('umount', [cleanTarget], { timeout: 15000 });
+    await execFileAsync(resolveSystemBinary('umount'), [cleanTarget], { timeout: 15000 });
     return res.json({ ok: true, target: cleanTarget });
   } catch (err) {
     return res.status(500).json({ error: `Unmount failed: ${err.message}` });
@@ -3910,6 +4462,22 @@ app.post('/api/shares', requireAuth, async (req, res) => {
     if (!fs.existsSync(safePath) || !fs.statSync(safePath).isDirectory()) {
       return res.status(400).json({ error: 'Selected folder does not exist.' });
     }
+    // Never share an unmounted /mnt/* or /media/* directory sitting on the OS root disk
+    const rootStat = fs.statSync('/');
+    const targetStat = fs.statSync(safePath);
+    const liveMounts = readLiveProcMounts();
+    if (
+      isUnmountedDirOnRootDisk({
+        targetPath: safePath,
+        rootDev: rootStat.dev,
+        targetDev: targetStat.dev,
+        procMounts: liveMounts,
+      })
+    ) {
+      return res.status(400).json({
+        error: `Refusing to share "${safePath}" because no physical drive is mounted there (it currently resides on the OS root disk). Mount your drive in Drive Manager first.`,
+      });
+    }
 
     // Require Samba to be pre-installed instead of running blocking apt-get in an HTTP request
     const hasSmbd = await isSmbBinaryInstalled();
@@ -4313,7 +4881,7 @@ function readLocalAppVersion() {
   } catch {
     // Ignore unreadable package.json
   }
-  return '1.6.2';
+  return '1.6.3';
 }
 
 function readJustUpdatedMarker() {

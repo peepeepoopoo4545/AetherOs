@@ -407,21 +407,25 @@ let mockDrives: DrivesResponse = {
       fs: 'tank/pool',
       type: 'zfs',
       mount: '/mnt/pool',
+      uuid: 'a1b2c3d4-e5f6-4789-9012-abcdef012345',
       sizeBytes: 16 * 1024 ** 4,
       usedBytes: 7.42 * 1024 ** 4,
       availableBytes: 8.58 * 1024 ** 4,
       usePercent: 46.4,
       protected: false,
+      persistedInFstab: true,
     },
     {
       fs: '/dev/sdb1',
       type: 'ext4',
       mount: '/media/backup',
+      uuid: '7d6e5f4a-3b2c-4109-8765-fedcba987654',
       sizeBytes: 4 * 1024 ** 4,
       usedBytes: 1.35 * 1024 ** 4,
       availableBytes: 2.65 * 1024 ** 4,
       usePercent: 33.8,
       protected: false,
+      persistedInFstab: true,
     },
   ],
   blockDevices: [
@@ -850,19 +854,104 @@ export async function fetchGpuDriverStatus(): Promise<GpuDriverStatus> {
   return apiFetch<GpuDriverStatus>('/api/gpu/drivers');
 }
 
+export interface GpuStreamResult {
+  requiresReboot: boolean;
+  skippedContainer?: boolean;
+  suggestRepair?: boolean;
+  failedCommand?: string;
+  stderrExcerpt?: string;
+  message: string;
+}
+
+export class GpuInstallError extends Error {
+  failedCommand?: string;
+  stderrExcerpt?: string;
+  suggestRepair: boolean;
+  constructor(
+    message: string,
+    opts?: { failedCommand?: string; stderrExcerpt?: string; suggestRepair?: boolean },
+  ) {
+    super(message);
+    this.name = 'GpuInstallError';
+    this.failedCommand = opts?.failedCommand;
+    this.stderrExcerpt = opts?.stderrExcerpt;
+    this.suggestRepair = opts?.suggestRepair ?? true;
+  }
+}
+
+async function consumeGpuNdjsonStream(
+  resp: Response,
+  onProgress: (ev: StreamProgressEvent) => void,
+): Promise<GpuStreamResult> {
+  if (!resp.ok || !resp.body) {
+    const errText = await resp.text().catch(() => '');
+    let msg = `GPU operation failed (${resp.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.error) msg = parsed.error;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new GpuInstallError(msg, { suggestRepair: true });
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let lastMessage = 'GPU operation finished.';
+  let requiresReboot = false;
+  let skippedContainer = false;
+  let suggestRepair = false;
+  let failedCommand: string | undefined;
+  let stderrExcerpt: string | undefined;
+  let failed = false;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      try {
+        const ev = JSON.parse(line) as StreamProgressEvent;
+        onProgress(ev);
+        if (ev.message) lastMessage = ev.message;
+        if (ev.requiresReboot) requiresReboot = true;
+        if (ev.skippedContainer) skippedContainer = true;
+        if (ev.suggestRepair) suggestRepair = true;
+        if (ev.failedCommand) failedCommand = ev.failedCommand;
+        if (ev.stderrExcerpt) stderrExcerpt = ev.stderrExcerpt;
+        if (ev.error) failed = true;
+      } catch {
+        // Ignore malformed progress line
+      }
+    }
+  }
+
+  if (failed) {
+    throw new GpuInstallError(lastMessage, { failedCommand, stderrExcerpt, suggestRepair: true });
+  }
+  return { requiresReboot, skippedContainer, suggestRepair, failedCommand, stderrExcerpt, message: lastMessage };
+}
+
 export async function installGpuDriversStream(params: {
   packageName?: string;
   setupMode?: boolean;
-  onProgress: (ev: StreamProgressEvent & { requiresReboot?: boolean }) => void;
-}): Promise<{ requiresReboot: boolean; message: string }> {
+  installUtilsOnly?: boolean;
+  onProgress: (ev: StreamProgressEvent) => void;
+}): Promise<GpuStreamResult> {
   const targetPkg = params.packageName || mockGpuDriverStatus.recommendedPackage || 'nvidia-driver-550';
 
   if (IS_MOCK_MODE) {
-    const steps: (StreamProgressEvent & { requiresReboot?: boolean })[] = [
-      { step: 'prepare', message: `Preparing driver installation for ${mockGpuDriverStatus.model}...` },
-      { step: 'apt', message: 'Reading package lists from Ubuntu repositories...' },
-      { step: 'driver', message: `Downloading and installing ${targetPkg} (proprietary, Pascal-compatible)...` },
-      { step: 'toolkit', message: 'Configuring NVIDIA Container Toolkit for Docker runtime...' },
+    const steps: StreamProgressEvent[] = [
+      { step: 'preflight', message: 'Running pre-flight container, kernel module, and dpkg checks…' },
+      { step: 'prepare', message: `Preparing driver installation for ${mockGpuDriverStatus.model}…` },
+      { step: 'apt', message: 'Reading package lists from Ubuntu repositories…' },
+      { step: 'driver', message: `Downloading and installing ${targetPkg} (proprietary, Pascal-compatible)…` },
+      { step: 'toolkit', message: 'Configuring NVIDIA Container Toolkit for Docker runtime…' },
       {
         step: 'done',
         done: true,
@@ -871,7 +960,7 @@ export async function installGpuDriversStream(params: {
       },
     ];
     for (const ev of steps) {
-      await new Promise((r) => setTimeout(r, 380));
+      await new Promise((r) => setTimeout(r, 320));
       params.onProgress(ev);
     }
     mockGpuDriverStatus = {
@@ -898,52 +987,49 @@ export async function installGpuDriversStream(params: {
     method: 'POST',
     credentials: 'same-origin',
     headers,
-    body: JSON.stringify({ packageName: params.packageName }),
+    body: JSON.stringify({
+      packageName: params.packageName,
+      installUtilsOnly: params.installUtilsOnly,
+    }),
   });
-  if (!resp.ok || !resp.body) {
-    const errText = await resp.text().catch(() => '');
-    let msg = `GPU driver install failed (${resp.status})`;
-    try {
-      const parsed = JSON.parse(errText);
-      if (parsed?.error) msg = parsed.error;
-    } catch {
-      if (errText) msg = errText;
+  return consumeGpuNdjsonStream(resp, params.onProgress);
+}
+
+export async function repairGpuDriversStream(params: {
+  setupMode?: boolean;
+  onProgress: (ev: StreamProgressEvent) => void;
+}): Promise<GpuStreamResult> {
+  if (IS_MOCK_MODE) {
+    const steps: StreamProgressEvent[] = [
+      { step: 'repair', message: 'Scanning for orphaned /boot kernel entries…' },
+      { step: 'repair', message: 'No orphaned /boot kernel entries found.' },
+      { step: 'repair', message: 'Running dpkg --configure -a to finish interrupted packages…' },
+      { step: 'repair', message: 'Running apt-get install -f -y to repair broken dependencies…' },
+      {
+        step: 'done',
+        done: true,
+        requiresReboot: false,
+        message: 'Package state repaired (dpkg --configure -a & apt-get install -f -y complete). You can retry driver installation now.',
+      },
+    ];
+    for (const ev of steps) {
+      await new Promise((r) => setTimeout(r, 260));
+      params.onProgress(ev);
     }
-    throw new Error(msg);
+    return { requiresReboot: false, message: steps[steps.length - 1].message };
   }
 
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let lastMessage = 'GPU drivers installed.';
-  let requiresReboot = false;
-  let failed = false;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      try {
-        const ev = JSON.parse(line) as StreamProgressEvent & { requiresReboot?: boolean };
-        params.onProgress(ev);
-        if (ev.message) lastMessage = ev.message;
-        if (ev.requiresReboot) requiresReboot = true;
-        if (ev.error) failed = true;
-      } catch {
-        // Ignore malformed progress line
-      }
-    }
+  const endpoint = params.setupMode ? '/api/setup/gpu/repair' : '/api/gpu/drivers/repair';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (!params.setupMode && inMemoryToken) {
+    headers.Authorization = `Bearer ${inMemoryToken}`;
   }
-
-  if (failed) {
-    throw new Error(lastMessage);
-  }
-  return { requiresReboot, message: lastMessage };
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+  });
+  return consumeGpuNdjsonStream(resp, params.onProgress);
 }
 
 export async function fetchSetupEnvironment(): Promise<SetupEnvironmentInfo> {
@@ -1852,23 +1938,29 @@ export async function fetchDrives(): Promise<DrivesResponse> {
 export async function mountDrive(
   device: string,
   label: string,
-): Promise<{ mountPoint: string }> {
+  uuid?: string,
+): Promise<{ mountPoint: string; persistedInFstab?: boolean; uuid?: string }> {
   if (IS_MOCK_MODE) {
     await new Promise((r) => setTimeout(r, 300));
     const mountPoint = buildSafeMountPoint(label || device);
     const dev = mockDrives.blockDevices.find((b) => b.path === device);
     if (!dev) throw new Error(`Block device ${device} not found.`);
+    const resolvedUuid = uuid || dev.uuid || '9f8e7d6c-5b4a-4321-8765-0123456789ab';
     dev.mountpoint = mountPoint;
+    dev.uuid = resolvedUuid;
+    dev.persistedInFstab = true;
     if (!mockDrives.mounted.some((m) => m.mount === mountPoint)) {
       mockDrives.mounted.push({
         fs: device,
         type: dev.fstype || 'ext4',
         mount: mountPoint,
+        uuid: resolvedUuid,
         sizeBytes: dev.sizeBytes,
         usedBytes: Math.round(dev.sizeBytes * 0.14),
         availableBytes: Math.round(dev.sizeBytes * 0.86),
         usePercent: 14.0,
         protected: false,
+        persistedInFstab: true,
       });
     }
     mockFs[mountPoint] = {
@@ -1878,11 +1970,11 @@ export async function mountDrive(
       modifiedAt: new Date().toISOString(),
       permissions: 'drwxr-xr-x',
     };
-    return { mountPoint };
+    return { mountPoint, uuid: resolvedUuid, persistedInFstab: true };
   }
-  return apiFetch<{ mountPoint: string }>('/api/drives/mount', {
+  return apiFetch<{ mountPoint: string; persistedInFstab?: boolean; uuid?: string }>('/api/drives/mount', {
     method: 'POST',
-    body: JSON.stringify({ device, label }),
+    body: JSON.stringify({ device, label, uuid }),
   });
 }
 
@@ -2326,7 +2418,7 @@ export async function fetchSystemVersion(repoOverride?: string): Promise<SystemV
       latestCommit: MOCK_LATEST_SHA,
       latestMessage: isUpToDate
         ? 'AetherOS is running the latest main commit'
-        : 'fix(smb): firewall, guest map, nmbd discovery & wipe/mount tools (v1.6.2)',
+        : 'fix(storage,gpu): persistent UUID mounts, dracut repair & SMB guard (v1.6.3)',
       latestDate: '2026-12-21T16:00:00Z',
       updateAvailable: Boolean(repo) && !isUpToDate,
       ...whatsNew,

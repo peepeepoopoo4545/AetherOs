@@ -560,7 +560,7 @@ export function upsertAetherSmbShare(smbConf, share) {
     `   guest ok = ${isGuestOk ? 'yes' : 'no'}`,
     ...(isGuestOk
       ? [`   public = yes`, `   force user = nobody`]
-      : [`   valid users = aether`, `   force user = aether`]),
+      : [`   valid users = aether`, `   force user = aether`, `   force group = aether`]),
     `   create mask = 0664`,
     `   force create mode = 0664`,
     `   directory mask = 0775`,

@@ -203,22 +203,29 @@ export interface MountedDrive {
   fs: string;
   type: string;
   mount: string;
+  uuid?: string;
   sizeBytes: number;
   usedBytes: number;
   availableBytes: number;
   usePercent: number;
   protected: boolean;
+  persistedInFstab?: boolean;
 }
 
 export interface BlockDevice {
   name: string;
   path: string;
+  uuid?: string;
   sizeBytes: number;
+  fsavailBytes?: number | null;
+  usePercent?: number | null;
   type: string;
   fstype: string;
   mountpoint: string | null;
+  mountpoints?: string[];
   model: string;
   label: string;
+  persistedInFstab?: boolean;
 }
 
 export interface DrivesResponse {
@@ -241,9 +248,11 @@ export interface FormatDriveResponse {
   ok: boolean;
   device: string;
   partition: string;
+  uuid?: string;
   filesystem: FormatDriveFilesystem;
   label: string;
   mountPoint: string;
+  persistedInFstab?: boolean;
   steps: Array<{ step: string; message: string }>;
 }
 
@@ -295,6 +304,10 @@ export interface GpuDriverStatus {
   availablePackages: string[];
   needsInstall: boolean;
   requiresReboot: boolean;
+  environmentType?: 'host' | 'container' | 'wsl';
+  environmentReason?: string;
+  kernelModulesPresent?: boolean;
+  orphanedBootKernels?: number;
   message: string;
   allGpus: DetectedGpuDevice[];
 }
@@ -371,6 +384,12 @@ export interface StreamProgressEvent {
   error?: boolean;
   newCommit?: string;
   bootId?: string;
+  requiresReboot?: boolean;
+  skippedContainer?: boolean;
+  environmentType?: 'host' | 'container' | 'wsl';
+  suggestRepair?: boolean;
+  failedCommand?: string;
+  stderrExcerpt?: string;
 }
 
 export interface SystemSettingsData {

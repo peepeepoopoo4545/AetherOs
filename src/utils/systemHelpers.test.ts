@@ -120,6 +120,7 @@ test('upsertAetherSmbShare, parseAetherSmbShares, and removeAetherSmbShare manag
   });
   assert.ok(withAuthShare.includes('valid users = aether'));
   assert.ok(withAuthShare.includes('force user = aether'));
+  assert.ok(withAuthShare.includes('force group = aether'));
   assert.ok(withAuthShare.includes('force create mode = 0664'));
   assert.ok(withAuthShare.includes('force directory mode = 0775'));
 

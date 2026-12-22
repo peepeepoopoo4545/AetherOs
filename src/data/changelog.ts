@@ -17,9 +17,53 @@ export interface ReleaseNote {
   entries: ChangelogEntry[];
 }
 
-export const CURRENT_APP_VERSION = '1.6.2';
+export const CURRENT_APP_VERSION = '1.6.3';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.6.3',
+    releaseDate: '2026-12-22',
+    title: 'Anchor — Persistent UUID Mounts, GPU Pre-Flight & Safe SMB Setup',
+    codename: 'Anchor',
+    summary:
+      'AetherOS V1.6.3 "Anchor" fixes drives appearing unmounted after navigating back or rebooting by querying live kernel mounts and persisting UUID entries in /etc/fstab, eliminates dracut/initramfs GPU driver failures with pre-flight container/kernel checks and one-click package repair, and hardens Samba share creation so unmounted OS root directories are never shared by mistake.',
+    highlights: [
+      'Live kernel mount detection combining /usr/bin/lsblk with /proc/mounts (zero caching) and persistent UUID /etc/fstab entries across reboots',
+      'USB/SATA anti-sleep udev rules, hdparm tuning, and local-fs.target systemd ordering in install.sh and scripts/fix-storage-persistence.sh',
+      'GPU driver pre-flight checks for containers/WSL, missing /lib/modules/<kernel>, orphaned /boot entries, automatic dpkg recovery, and a "Repair Broken Packages" button',
+      'Authenticated SMB shares now emit force group = aether, block sharing unmounted /mnt/* folders on the OS root disk, and include scripts/setup-samba-drive.sh for Windows 11 mapping',
+    ],
+    entries: [
+      {
+        category: 'fix',
+        title: 'Live Kernel Mounts & Persistent UUID /etc/fstab Mounting',
+        description:
+          'Rebuilt /api/drives to query /usr/bin/lsblk with UUID/FSAVAIL/FSUSE%/MOUNTPOINTS merged directly with live /proc/mounts on every request (no-store). /api/drives/mount and /api/drives/format now mount by UUID, verify with mountpoint -q, persist defaults,nofail,x-systemd.device-timeout=10s entries in /etc/fstab, and run systemctl daemon-reload. FileExplorerModal preserves loaded drives on transient errors and displays fstab UUID status badges.',
+        tag: 'Storage',
+      },
+      {
+        category: 'improvement',
+        title: 'Storage Persistence & Anti-Sleep Hardening',
+        description:
+          'Updated server-os.service in install.sh with After=/Wants=local-fs.target, added hdparm alongside samba, wrote USB autosuspend disable udev rules (/etc/udev/rules.d/69-aetheros-usb-nosleep.rules), and included an idempotent scripts/fix-storage-persistence.sh helper.',
+        tag: 'Storage',
+      },
+      {
+        category: 'fix',
+        title: 'GPU Driver Pre-Flight Checks, dracut Recovery & Package Repair',
+        description:
+          'Prevents apt-get exit code 100 failures during NVIDIA/AMD/Intel driver installs by detecting container/WSL environments (skipping kernel drivers and initramfs rebuilds, with optional user-space nvidia-utils install), verifying /lib/modules/$(uname -r), cleaning orphaned /boot kernel images, running dpkg --configure -a before and after failures, and surfacing exact failed command + stderr excerpts alongside a new Repair Broken Packages button (/api/gpu/drivers/repair).',
+        tag: 'Hardware',
+      },
+      {
+        category: 'security',
+        title: 'Root-Disk SMB Share Guard, force group & Windows 11 Setup Script',
+        description:
+          'Authenticated SMB shares now emit force group = aether alongside valid users and force user. POST /api/shares refuses to share unmounted /mnt/* or /media/* folders sitting on the OS root disk. Added idempotent scripts/setup-samba-drive.sh to verify mounts, write UUID fstab entries, apply post-mount 2775/0664 permissions, configure Samba/UFW, prompt smbpasswd interactively, and print the exact Windows 11 net use command.',
+        tag: 'Storage',
+      },
+    ],
+  },
   {
     version: '1.6.2',
     releaseDate: '2026-12-21',

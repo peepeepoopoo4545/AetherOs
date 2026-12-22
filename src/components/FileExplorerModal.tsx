@@ -126,11 +126,13 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
     setDrivesLoading(true);
     try {
       const data = await fetchDrives();
-      setDrives({
-        mounted: Array.isArray(data?.mounted) ? data.mounted : [],
-        blockDevices: Array.isArray(data?.blockDevices) ? data.blockDevices : [],
-        appsBaseDir: data?.appsBaseDir || '/opt/server-os/apps',
-      });
+      if (data && (Array.isArray(data.mounted) || Array.isArray(data.blockDevices))) {
+        setDrives({
+          mounted: Array.isArray(data.mounted) ? data.mounted : [],
+          blockDevices: Array.isArray(data.blockDevices) ? data.blockDevices : [],
+          appsBaseDir: data.appsBaseDir || '/opt/server-os/apps',
+        });
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load storage drives.');
     } finally {
@@ -281,13 +283,17 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
     }
   };
 
-  const handleMount = async (devicePath: string, fallbackLabel: string) => {
+  const handleMount = async (devicePath: string, fallbackLabel: string, uuid?: string) => {
     setBusyDevice(devicePath);
     setErrorMsg(null);
     try {
       const chosenLabel = (mountLabels[devicePath] ?? fallbackLabel) || 'drive';
-      const res = await mountDrive(devicePath, chosenLabel);
-      setStatusMsg(`Mounted ${devicePath} at ${res.mountPoint}`);
+      const res = await mountDrive(devicePath, chosenLabel, uuid);
+      setStatusMsg(
+        res.persistedInFstab
+          ? `Mounted ${devicePath} at ${res.mountPoint} and saved UUID to /etc/fstab`
+          : `Mounted ${devicePath} at ${res.mountPoint}`,
+      );
       await loadDrives();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to mount block device.');
@@ -1141,6 +1147,14 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                               <span className="font-mono text-xs text-[var(--md-on-surface-variant)] tabular-nums">
                                 {formatBytes(dev.sizeBytes)}
                               </span>
+                              {dev.persistedInFstab && (
+                                <span
+                                  data-testid={`fstab-badge-${dev.name}`}
+                                  className="rounded-full border border-[#A6D5B0]/30 bg-[#213328]/70 px-2 py-0.5 font-mono text-[10px] font-medium text-[#A6D5B0]"
+                                >
+                                  fstab UUID
+                                </span>
+                              )}
                             </div>
                             <p className="text-xs text-[var(--md-on-surface-variant)]">
                               {dev.model || 'Block Storage Device'}
@@ -1156,6 +1170,14 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                               ) : (
                                 ' · Unmounted'
                               )}
+                              {dev.uuid ? (
+                                <>
+                                  {' · UUID '}
+                                  <span className="font-mono text-[11px] opacity-80">
+                                    {dev.uuid.length > 13 ? `${dev.uuid.slice(0, 8)}…` : dev.uuid}
+                                  </span>
+                                </>
+                              ) : null}
                             </p>
                           </div>
 
@@ -1222,7 +1244,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                               <button
                                 type="button"
                                 disabled={busyDevice !== null}
-                                onClick={() => handleMount(dev.path, defaultLabel)}
+                                onClick={() => handleMount(dev.path, defaultLabel, dev.uuid)}
                                 style={{
                                   backgroundColor: 'var(--md-primary)',
                                   color: 'var(--md-on-primary)',

@@ -20,7 +20,7 @@ fi
 echo "==> [1/6] Installing prerequisite system packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync build-essential python3 samba
+apt-get install -y curl ca-certificates gnupg lsb-release pciutils openssl rsync build-essential python3 samba hdparm
 
 # ------------------------------------------------------------------------------
 # 1. Install Node.js v22 LTS via NodeSource if missing or < v22
@@ -203,11 +203,30 @@ fi
 # ------------------------------------------------------------------------------
 echo "==> [6/6] Configuring systemd service (${SERVICE_FILE})..."
 NODE_BIN="$(command -v node)"
+# Disable USB autosuspend for external storage enclosures (usb-storage / uas)
+cat > /etc/udev/rules.d/69-aetheros-usb-nosleep.rules <<'EOF'
+# AetherOS: prevent USB HDD/SSD enclosures from sleeping or disconnecting
+ACTION=="add|change", SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0806*:*", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
+ACTION=="add|change", SUBSYSTEM=="scsi_host", KERNEL=="host*", ATTR{link_power_management_policy}="max_performance"
+EOF
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
+
+# Configure hdparm anti-spindown defaults for rotational SATA/USB drives (best-effort)
+if [[ -f /etc/hdparm.conf ]] && ! grep -q "AETHEROS_NO_SLEEP" /etc/hdparm.conf 2>/dev/null; then
+  cat >> /etc/hdparm.conf <<'EOF'
+
+# AETHEROS_NO_SLEEP: keep attached storage drives responsive (no idle spindown)
+# Per-drive tuning can also be applied via scripts/fix-storage-persistence.sh
+EOF
+fi
+
 cat > "${SERVICE_FILE}" <<EOF
 [Unit]
 Description=AetherOS Web Server Operating System
-After=network-online.target docker.service
-Wants=network-online.target docker.service
+After=local-fs.target network-online.target docker.service
+Wants=local-fs.target network-online.target docker.service
 
 [Service]
 Type=simple
