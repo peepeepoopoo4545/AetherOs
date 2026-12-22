@@ -1,6 +1,9 @@
+import { useState } from 'react';
 import {
   Cpu,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderOpen,
   HardDrive,
   LayoutGrid,
@@ -20,6 +23,7 @@ import {
   UiStyleKey,
 } from '../../types/serverOs';
 import { SnapEdge, WindowRect } from '../../utils/desktopState';
+import { getMountedDriveHiddenReason, partitionMountedDrives } from '../../utils/driveFilters';
 import { formatBytes } from '../../utils/telemetryFormat';
 import { FloatingWindow } from './FloatingWindow';
 
@@ -110,6 +114,10 @@ export function WindowManager({
   onOpenHostTerminal,
   onChangeUiStyle,
 }: WindowManagerProps) {
+  const [showHiddenDrives, setShowHiddenDrives] = useState(false);
+  const { visible: visibleDrives, hidden: hiddenDrives } = partitionMountedDrives(drives);
+  const displayedDrives = showHiddenDrives ? drives : visibleDrives;
+
   return (
     <>
       {/* Translucent Edge-Snap Preview Overlay */}
@@ -257,37 +265,76 @@ export function WindowManager({
                         Primary pool: {stats.storage.poolName} ({stats.storage.filesystem})
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={onOpenFiles}
-                      className="liquid-glass-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
-                    >
-                      <FolderOpen size={13} aria-hidden="true" />
-                      <span>File Explorer</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {hiddenDrives.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowHiddenDrives((prev) => !prev)}
+                          aria-label={
+                            showHiddenDrives
+                              ? 'Hide system mounts'
+                              : `Show ${hiddenDrives.length} hidden system mounts`
+                          }
+                          aria-pressed={showHiddenDrives}
+                          title={
+                            showHiddenDrives
+                              ? 'Hide system mounts'
+                              : `Show ${hiddenDrives.length} hidden system mounts`
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                            showHiddenDrives
+                              ? 'bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
+                              : 'liquid-glass-btn text-white/80 hover:text-white'
+                          }`}
+                        >
+                          {showHiddenDrives ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
+                          <span className="font-mono text-[11px] tabular-nums">{hiddenDrives.length}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenFiles}
+                        className="liquid-glass-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
+                      >
+                        <FolderOpen size={13} aria-hidden="true" />
+                        <span>File Explorer</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-2.5">
-                    {drives.length > 0 ? (
-                      drives.map((d) => (
-                        <div
-                          key={`${d.fs}-${d.mount}`}
-                          className="rounded-xl border border-white/[0.1] bg-white/[0.04] p-3"
-                        >
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-mono font-semibold text-white">{d.mount}</span>
-                            <span className="font-mono text-[#9E9FA8]">
-                              {formatBytes(d.usedBytes)} / {formatBytes(d.sizeBytes)} ({Math.round(d.usePercent)}%)
-                            </span>
+                    {displayedDrives.length > 0 ? (
+                      displayedDrives.map((d) => {
+                        const hiddenReason = getMountedDriveHiddenReason(d);
+                        return (
+                          <div
+                            key={`${d.fs}-${d.mount}`}
+                            className={`rounded-xl border bg-white/[0.04] p-3 ${
+                              hiddenReason ? 'border-dashed border-white/[0.16] opacity-75' : 'border-white/[0.1]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span className="truncate font-mono font-semibold text-white">{d.mount}</span>
+                                {hiddenReason && (
+                                  <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] text-[#B8B9C2] shrink-0">
+                                    {hiddenReason}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-mono text-[#9E9FA8] shrink-0">
+                                {formatBytes(d.usedBytes)} / {formatBytes(d.sizeBytes)} ({Math.round(d.usePercent)}%)
+                              </span>
+                            </div>
+                            <div className="liquid-glass-meter-track mt-2 h-2 w-full overflow-hidden">
+                              <div
+                                className="liquid-glass-meter-fill h-full bg-[var(--md-primary)]"
+                                style={{ width: `${Math.min(100, Math.max(2, d.usePercent))}%` }}
+                              />
+                            </div>
                           </div>
-                          <div className="liquid-glass-meter-track mt-2 h-2 w-full overflow-hidden">
-                            <div
-                              className="liquid-glass-meter-fill h-full bg-[var(--md-primary)]"
-                              style={{ width: `${Math.min(100, Math.max(2, d.usePercent))}%` }}
-                            />
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     ) : (
                       <div className="rounded-xl border border-white/[0.1] bg-white/[0.04] p-3">
                         <div className="flex items-center justify-between text-xs">

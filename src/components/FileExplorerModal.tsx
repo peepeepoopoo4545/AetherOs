@@ -5,6 +5,8 @@ import {
   ChevronRight,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   File as FileIcon,
   Folder,
   FolderPlus,
@@ -31,6 +33,12 @@ import {
   uploadFile,
 } from '../services/serverOsClient';
 import { DrivesResponse, FileEntry, FileListingResponse } from '../types/serverOs';
+import {
+  getBlockDeviceHiddenReason,
+  getMountedDriveHiddenReason,
+  partitionBlockDevices,
+  partitionMountedDrives,
+} from '../utils/driveFilters';
 import { isCriticalSystemPath, isSystemMountProtected } from '../utils/pathGuard';
 import { SmbShareModal } from './SmbShareModal';
 
@@ -107,6 +115,7 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
   const [mountLabels, setMountLabels] = useState<Record<string, string>>({});
   const [busyDevice, setBusyDevice] = useState<string | null>(null);
   const [smbTargetFolder, setSmbTargetFolder] = useState<string | null>(null);
+  const [showHiddenDrives, setShowHiddenDrives] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -172,7 +181,9 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
         });
       }
       if (!ok && currentPath === '/mnt/pool') {
-        const fallback = driveData?.mounted?.[0]?.mount || '/';
+        const mountedList = Array.isArray(driveData?.mounted) ? driveData.mounted : [];
+        const { visible } = partitionMountedDrives(mountedList);
+        const fallback = visible[0]?.mount || mountedList[0]?.mount || '/';
         await loadDirectory(fallback);
       }
     };
@@ -183,6 +194,15 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
   }, [isOpen, currentPath, loadDirectory]);
 
   if (!isOpen) return null;
+
+  const { visible: visibleMountedDrives, hidden: hiddenMountedDrives } = partitionMountedDrives(
+    drives.mounted,
+  );
+  const { visible: visibleBlockDevices, hidden: hiddenBlockDevices } = partitionBlockDevices(
+    drives.blockDevices,
+  );
+  const displayedMountedDrives = showHiddenDrives ? drives.mounted : visibleMountedDrives;
+  const displayedBlockDevices = showHiddenDrives ? drives.blockDevices : visibleBlockDevices;
 
   const breadcrumbs =
     listing.currentPath === '/'
@@ -390,18 +410,55 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--md-on-surface-variant)]">
                 Mounted Drives
               </span>
-              <button
-                type="button"
-                onClick={loadDrives}
-                aria-label="Refresh mounted drives"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]"
-              >
-                <RefreshCw size={12} />
-              </button>
+              <div className="flex items-center gap-1">
+                {hiddenMountedDrives.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="toggle-hidden-sidebar-drives"
+                    onClick={() => setShowHiddenDrives((prev) => !prev)}
+                    aria-label={
+                      showHiddenDrives
+                        ? 'Hide system mounts and drives'
+                        : `Show ${hiddenMountedDrives.length} hidden system ${hiddenMountedDrives.length === 1 ? 'mount' : 'mounts'}`
+                    }
+                    aria-pressed={showHiddenDrives}
+                    title={
+                      showHiddenDrives
+                        ? 'Hide system mounts'
+                        : `Show ${hiddenMountedDrives.length} hidden system ${hiddenMountedDrives.length === 1 ? 'mount' : 'mounts'}`
+                    }
+                    style={
+                      showHiddenDrives
+                        ? {
+                            backgroundColor: 'var(--md-primary-container)',
+                            color: 'var(--md-on-primary-container)',
+                          }
+                        : undefined
+                    }
+                    className={`flex h-7 items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors cursor-pointer ${
+                      showHiddenDrives
+                        ? ''
+                        : 'text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]'
+                    }`}
+                  >
+                    {showHiddenDrives ? <Eye size={12} aria-hidden="true" /> : <EyeOff size={12} aria-hidden="true" />}
+                    <span className="font-mono tabular-nums">{hiddenMountedDrives.length}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={loadDrives}
+                  aria-label="Refresh mounted drives"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-on-surface-variant)] hover:bg-white/[0.14] hover:text-[var(--md-on-surface)]"
+                >
+                  <RefreshCw size={12} />
+                </button>
+              </div>
             </div>
 
             <div className="mt-2.5 space-y-2">
-              {drives.mounted.map((drive) => {
+              {displayedMountedDrives.map((drive) => {
+                const hiddenReason = getMountedDriveHiddenReason(drive);
                 const isSelected =
                   activeTab === 'files' &&
                   (listing.currentPath === drive.mount ||
@@ -423,7 +480,9 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                           }
                         : undefined
                     }
-                    className={`w-full rounded-2xl border border-white/[0.14] p-3 text-left transition-colors ${
+                    className={`w-full rounded-2xl border p-3 text-left transition-colors ${
+                      hiddenReason ? 'border-dashed border-white/[0.16] opacity-75' : 'border-white/[0.14]'
+                    } ${
                       isSelected ? '' : 'bg-black/30 hover:bg-white/[0.14]'
                     }`}
                   >
@@ -431,12 +490,13 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       <span className="truncate font-mono text-xs font-semibold text-[var(--md-on-surface)]">
                         {drive.mount}
                       </span>
-                      <span className="rounded-full bg-white/[0.11] px-2 py-0.5 font-mono text-[10px] text-[var(--md-on-surface-variant)]">
-                        {drive.type}
+                      <span className="rounded-full bg-white/[0.11] px-2 py-0.5 font-mono text-[10px] text-[var(--md-on-surface-variant)] shrink-0">
+                        {hiddenReason || drive.type}
                       </span>
                     </div>
                     <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
                       {drive.fs}
+                      {hiddenReason ? ` · ${drive.type}` : ''}
                     </p>
                     <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.11]">
                       <div
@@ -919,23 +979,66 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
             ) : (
               /* Drive Management View (lsblk physical block devices) */
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div className="min-w-0">
                     <h3 className="font-display text-base font-semibold text-[var(--md-on-surface)]">
                       Physical Block Devices (lsblk)
                     </h3>
                     <p className="text-xs text-[var(--md-on-surface-variant)]">
-                      Mount unmounted partitions safely under <span className="font-mono">/mnt/&lt;label&gt;</span> or unmount external volumes
+                      Mount partitions under <span className="font-mono">/mnt/&lt;label&gt;</span> or unmount external volumes
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={loadDrives}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19]"
-                  >
-                    <RefreshCw size={12} />
-                    <span>Rescan Disks</span>
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="toggle-hidden-drives-btn"
+                      onClick={() => setShowHiddenDrives((prev) => !prev)}
+                      aria-label={
+                        showHiddenDrives
+                          ? 'Hide system drives and mounts'
+                          : `Show ${hiddenBlockDevices.length} hidden system drives and mounts`
+                      }
+                      aria-pressed={showHiddenDrives}
+                      title={
+                        showHiddenDrives
+                          ? 'Hide loop, boot, swap, and system mounts'
+                          : `Show ${hiddenBlockDevices.length} hidden loop, boot, swap, and system mounts`
+                      }
+                      style={
+                        showHiddenDrives
+                          ? {
+                              backgroundColor: 'var(--md-primary-container)',
+                              color: 'var(--md-on-primary-container)',
+                            }
+                          : undefined
+                      }
+                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors cursor-pointer ${
+                        showHiddenDrives
+                          ? ''
+                          : 'bg-white/[0.11] text-[var(--md-on-surface)] hover:bg-white/[0.19]'
+                      }`}
+                    >
+                      {showHiddenDrives ? (
+                        <Eye size={13} aria-hidden="true" />
+                      ) : (
+                        <EyeOff size={13} aria-hidden="true" />
+                      )}
+                      <span>{showHiddenDrives ? 'Showing Hidden' : 'Hidden Drives'}</span>
+                      {hiddenBlockDevices.length > 0 && (
+                        <span className="font-mono text-[11px] tabular-nums opacity-80">
+                          {hiddenBlockDevices.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={loadDrives}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.11] px-3.5 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.19] cursor-pointer"
+                    >
+                      <RefreshCw size={12} />
+                      <span>Rescan Disks</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-3">
@@ -957,9 +1060,28 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                         Click Rescan Disks to retry <span className="font-mono">lsblk</span>, or confirm the backend service has permission to inspect host storage devices.
                       </p>
                     </div>
+                  ) : displayedBlockDevices.length === 0 ? (
+                    <div className="rounded-3xl border border-white/[0.14] bg-white/[0.065] p-8 text-center">
+                      <p className="text-sm font-medium text-[var(--md-on-surface)]">
+                        No user data drives found
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
+                        {hiddenBlockDevices.length} system, boot, swap, loop, or parent disk{' '}
+                        {hiddenBlockDevices.length === 1 ? 'entry is' : 'entries are'} hidden by default.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowHiddenDrives(true)}
+                        className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-full bg-white/[0.12] px-4 text-xs font-medium text-[var(--md-on-surface)] hover:bg-white/[0.2] cursor-pointer"
+                      >
+                        <Eye size={13} aria-hidden="true" />
+                        <span>Show {hiddenBlockDevices.length} hidden</span>
+                      </button>
+                    </div>
                   ) : (
-                    drives.blockDevices.map((dev) => {
+                    displayedBlockDevices.map((dev) => {
                       const isDiskContainer = dev.type === 'disk' && !dev.fstype;
+                      const hiddenReason = getBlockDeviceHiddenReason(dev);
                       const isSwap =
                         dev.fstype === 'swap' ||
                         (typeof dev.mountpoint === 'string' &&
@@ -967,13 +1089,24 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                       const hasAbsoluteMount =
                         typeof dev.mountpoint === 'string' && dev.mountpoint.trim().startsWith('/');
                       const isProtected =
-                        isSwap || (dev.mountpoint ? isSystemMountProtected(dev.mountpoint) : false);
+                        isSwap ||
+                        hiddenReason === 'Loop' ||
+                        hiddenReason === 'Snap' ||
+                        hiddenReason === 'Boot' ||
+                        hiddenReason === 'RAM' ||
+                        hiddenReason === 'Virtual' ||
+                        (dev.mountpoint ? isSystemMountProtected(dev.mountpoint) : false);
                       const defaultLabel = dev.label || dev.name;
 
                       return (
                         <div
                           key={dev.path || dev.name}
-                          className="flex flex-col gap-3 rounded-3xl border border-white/[0.14] bg-white/[0.065] p-4 sm:flex-row sm:items-center sm:justify-between"
+                          data-testid={`block-device-${dev.name}`}
+                          className={`flex flex-col gap-3 rounded-3xl border bg-white/[0.065] p-4 sm:flex-row sm:items-center sm:justify-between ${
+                            hiddenReason
+                              ? 'border-dashed border-white/[0.16] opacity-80'
+                              : 'border-white/[0.14]'
+                          }`}
                         >
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
@@ -983,6 +1116,12 @@ export function FileExplorerModal({ isOpen, onClose }: FileExplorerModalProps) {
                               <span className="rounded-full bg-white/[0.11] px-2.5 py-0.5 font-mono text-[11px] text-[var(--md-on-surface-variant)]">
                                 {dev.type}
                               </span>
+                              {hiddenReason && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-[var(--md-on-surface-variant)]">
+                                  <EyeOff size={10} aria-hidden="true" />
+                                  <span>{hiddenReason}</span>
+                                </span>
+                              )}
                               {dev.fstype && (
                                 <span
                                   style={{
